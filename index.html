@@ -8,7 +8,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   :root{
     --sky-top:#4A8FD6; --sky-mid:#8FC1EA; --sky-bottom:#EEF6FC;
@@ -185,7 +184,7 @@
           <input id="folder-id" style="flex:1; min-width:240px;" value="1TUPpPJkNPq4yA69L4vRMuXu5P5slNYkk" aria-label="ID da pasta do Google Drive">
           <button id="sync-btn" type="button">Sincronizar pasta</button>
         </div>
-        <p class="note" id="sync-note">A autorização do Google dura cerca de 1 hora. Se a sincronização parar no meio, saia, entre de novo e rode outra vez: o que já entrou fica salvo.</p>
+        <p class="note" id="sync-note">A varredura anda em lotes e mostra o progresso. Os arquivos não mudam de lugar e nada é apagado do Drive.</p>
         <div id="sync-progress" class="hidden" aria-live="polite">
           <div class="progress-track"><div class="progress-bar" id="sync-bar"></div></div>
           <p class="note" id="sync-label" style="margin-top:8px;"></p>
@@ -202,9 +201,21 @@
 
 <script>
 "use strict";
-const SUPABASE_URL = "https://wccbsykrswcxnckcasea.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_05vKj-uq-oo0zbTWKUDITw_qYsJZnCd";
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const API = "https://bruma-api.studio-gh.workers.dev";
+let sessionToken = localStorage.getItem("bruma_session_token") || null;
+async function api(path, options = {}) {
+  const res = await fetch(API + path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(sessionToken ? { Authorization: "Bearer " + sessionToken } : {}),
+      ...(options.headers || {})
+    }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ("Erro " + res.status + " na API do Bruma."));
+  return data;
+}
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -226,124 +237,92 @@ function log(msg) {
   el.scrollTop = el.scrollHeight;
 }
 
-let providerToken = sessionStorage.getItem("bruma_google_access_token") || null;
-let providerRefreshToken = sessionStorage.getItem("bruma_google_refresh_token") || null;
-let currentUser = null, workspaceId = null, connectionId = null, loginHandled = false;
-let assets = [];            // linhas de assets
-let decisions = new Map();  // asset_id -> {rating, favorite, status, rowId}
+let currentUser = null, loginHandled = false;
+let assets = [];            // linhas de assets vindas da API
+let decisions = new Map();  // asset_id -> {rating, favorite, status}
 let annotationsWritable = true;
 let visibleCount = 120;
 let filtered = [];
 
-function saveGoogleTokens(session) {
-  if (session && session.provider_token) {
-    providerToken = session.provider_token;
-    sessionStorage.setItem("bruma_google_access_token", providerToken);
+function handleOAuthError() {
+  const params = new URLSearchParams(location.search);
+  const error = params.get("error");
+  if (!error) return false;
+  const description = params.get("error_description") || "";
+  const status = $("login-status");
+  if (error === "access_denied") {
+    status.textContent = "Você cancelou a autorização do Google. Quando quiser, toque em Entrar com Google de novo.";
+  } else if (error === "oauth_failed") {
+    status.textContent = "O login com o Google não completou. Tente de novo. Se repetir, avise o Jake com esta mensagem: " + description;
+  } else if (error === "server_error") {
+    status.textContent = "O servidor do Bruma tropeçou no login. Tente de novo em instantes. Detalhe: " + description;
+  } else {
+    status.textContent = "Login não completou (" + error + "). " + description;
   }
-  if (session && session.provider_refresh_token) {
-    providerRefreshToken = session.provider_refresh_token;
-    sessionStorage.setItem("bruma_google_refresh_token", providerRefreshToken);
-  }
-}
-function clearGoogleTokens() {
-  providerToken = null; providerRefreshToken = null;
-  sessionStorage.removeItem("bruma_google_access_token");
-  sessionStorage.removeItem("bruma_google_refresh_token");
+  params.delete("error"); params.delete("error_description"); params.delete("state");
+  history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params : ""));
+  return true;
 }
 
-async function startGoogleLogin() {
+async function boot() {
+  const params = new URLSearchParams(location.search);
+  const code = params.get("bruma_code");
+  if (code) {
+    params.delete("bruma_code");
+    history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params : ""));
+    try {
+      const data = await api("/auth/exchange", { method: "POST", body: JSON.stringify({ code }) });
+      sessionToken = data.token;
+      localStorage.setItem("bruma_session_token", sessionToken);
+    } catch (err) {
+      $("login-status").textContent = "O código de login expirou ou já foi usado. Toque em Entrar com Google de novo.";
+      return;
+    }
+  }
+  if (handleOAuthError()) return;
+  if (!sessionToken) return;
+  try {
+    const data = await api("/auth/me");
+    await afterLogin(data.user);
+  } catch (err) {
+    sessionToken = null;
+    localStorage.removeItem("bruma_session_token");
+    $("login-status").textContent = "Sua sessão expirou. Entre de novo pra continuar.";
+  }
+}
+
+function startGoogleLogin() {
   const button = $("login-btn"), status = $("login-status");
   button.disabled = true;
   button.textContent = "Conectando ao Google...";
   status.textContent = "Abrindo a autorização do Google. Aguarde.";
-  try {
-    loginHandled = false;
-    clearGoogleTokens();
-    const { data, error } = await sb.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        scopes: "https://www.googleapis.com/auth/drive.readonly",
-        redirectTo: window.location.origin + window.location.pathname,
-        queryParams: { access_type: "offline", prompt: "consent" }
-      }
-    });
-    if (error) throw error;
-    if (data && data.url) { window.location.assign(data.url); return; }
-    throw new Error("O Supabase não retornou o endereço de autorização. Verifique o provedor Google no Supabase.");
-  } catch (err) {
-    status.textContent = "Não foi possível iniciar o login.\n" + (err.message || err);
-    button.disabled = false;
-    button.textContent = "Tentar novamente";
-  }
+  window.location.assign(API + "/auth/google");
 }
 $("login-btn").addEventListener("click", startGoogleLogin);
 
 $("logout-btn").addEventListener("click", async () => {
-  loginHandled = false;
-  clearGoogleTokens();
-  const { error } = await sb.auth.signOut();
-  if (error) { banner("Erro ao sair: " + error.message, "error"); return; }
+  try { await api("/auth/logout", { method: "POST", body: "{}" }); } catch (err) { /* sessão já inválida */ }
+  sessionToken = null;
+  localStorage.removeItem("bruma_session_token");
   location.reload();
 });
 
-sb.auth.onAuthStateChange(async (event, session) => {
-  if (event === "SIGNED_OUT") {
-    $("app-section").classList.add("hidden");
-    $("login-section").classList.remove("hidden");
-    return;
-  }
-  if (session) saveGoogleTokens(session);
-  if (session && !loginHandled) {
-    await afterLogin(session);
-  }
-});
-
-async function afterLogin(session) {
+async function afterLogin(user) {
   if (loginHandled) return;
   loginHandled = true;
-  currentUser = session.user;
+  currentUser = user;
   $("login-section").classList.add("hidden");
   $("app-section").classList.remove("hidden");
-  $("user-info").textContent = "Logado como " + currentUser.email;
-  if (!providerToken) {
-    banner("Você entrou, mas a autorização do Drive não veio nesta sessão. A galeria abre com o catálogo salvo. Pra sincronizar, saia e entre de novo.", "error");
-  }
+  $("user-info").textContent = "Logado como " + (user.email || user.name || "");
   try {
-    await ensureWorkspaceAndConnection();
     await loadCatalog();
   } catch (err) {
-    banner("Erro ao carregar seu catálogo: " + (err.message || err) + ". Se o projeto do Supabase estiver pausado, reative no painel e recarregue a página.", "error");
+    banner("Erro ao carregar seu catálogo: " + (err.message || err) + ". Recarregue a página. Se repetir, avise o Jake.", "error");
   }
 }
 
-async function ensureWorkspaceAndConnection() {
-  let { data: workspaces, error } = await sb.from("workspaces").select("id").eq("owner_id", currentUser.id).limit(1);
-  if (error) throw error;
-  if (!workspaces || workspaces.length === 0) {
-    const created = await sb.from("workspaces").insert({ owner_id: currentUser.id, name: "Meu workspace" }).select("id").single();
-    if (created.error) throw created.error;
-    workspaceId = created.data.id;
-  } else {
-    workspaceId = workspaces[0].id;
-  }
-  const { data: conns } = await sb.from("cloud_connections").select("id").eq("workspace_id", workspaceId).eq("provider", "google_drive").limit(1);
-  if (conns && conns.length > 0) {
-    connectionId = conns[0].id;
-    if (providerToken) {
-      await sb.from("cloud_connections").update({
-        access_token: providerToken,
-        ...(providerRefreshToken ? { refresh_token: providerRefreshToken } : {})
-      }).eq("id", connectionId);
-    }
-  } else if (providerToken) {
-    const conn = await sb.from("cloud_connections").insert({
-      workspace_id: workspaceId, provider: "google_drive",
-      access_token: providerToken, refresh_token: providerRefreshToken
-    }).select("id").single();
-    if (conn.error) throw conn.error;
-    connectionId = conn.data.id;
-  }
-}
+boot();
+
 /* ---------- catálogo ---------- */
 function assetPath(a) { return a.path || a.filename || ""; }
 function assetCollection(a) {
@@ -364,32 +343,22 @@ function decisionOf(a) { return decisions.get(a.id) || { rating: 0, favorite: fa
 
 async function loadCatalog() {
   assets = [];
-  const page = 1000;
-  for (let from = 0; ; from += page) {
-    const { data, error } = await sb.from("assets").select("*").range(from, from + page - 1);
-    if (error) throw error;
-    assets = assets.concat(data || []);
-    if (!data || data.length < page) break;
-  }
   decisions = new Map();
-  const ann = await sb.from("annotations").select("*").limit(10000);
-  if (ann.error) {
-    annotationsWritable = false;
-    banner("Não consegui ler suas avaliações salvas (" + ann.error.message + "). Elas ficam guardadas neste navegador até a tabela annotations ser ajustada. Veja supabase/bruma-web.sql no repositório.", "error");
-  } else {
-    for (const row of ann.data || []) {
-      if (row.viewer_id) continue;
-      decisions.set(row.asset_id, {
-        rating: row.rating || 0,
-        favorite: !!(row.favorite ?? row.is_favorite),
-        status: row.status || (row.approved === true ? "approved" : row.approved === false ? "rejected" : "none"),
-        rowId: row.id
-      });
+  const page = 5000;
+  for (let offset = 0; ; offset += page) {
+    const data = await api("/api/assets?limit=" + page + "&offset=" + offset);
+    const rows = data.assets || [];
+    assets = assets.concat(rows);
+    if (rows.length < page) break;
+  }
+  for (const a of assets) {
+    if (a.rating || a.favorite || (a.status && a.status !== "none")) {
+      decisions.set(a.id, { rating: a.rating || 0, favorite: !!a.favorite, status: a.status || "none" });
     }
   }
   const local = JSON.parse(localStorage.getItem("bruma_decisions_backup") || "{}");
   for (const [assetId, d] of Object.entries(local)) {
-    if (!decisions.has(assetId)) decisions.set(assetId, d);
+    if (!decisions.has(assetId) && assets.some((a) => String(a.id) === assetId)) decisions.set(assetId, d);
   }
   buildCollectionFilter();
   renderAll();
@@ -499,17 +468,15 @@ async function saveDecision(a, patch) {
   const backup = JSON.parse(localStorage.getItem("bruma_decisions_backup") || "{}");
   backup[a.id] = { rating: next.rating, favorite: next.favorite, status: next.status };
   localStorage.setItem("bruma_decisions_backup", JSON.stringify(backup));
-  if (!annotationsWritable) return;
-  const payload = { asset_id: a.id, rating: next.rating, favorite: next.favorite, status: next.status };
-  let res;
-  if (next.rowId) res = await sb.from("annotations").update(payload).eq("id", next.rowId);
-  else res = await sb.from("annotations").insert(payload).select("id").single();
-  if (res.error) {
+  try {
+    await api("/api/annotations/" + encodeURIComponent(a.id), {
+      method: "PUT",
+      body: JSON.stringify({ rating: next.rating, favorite: next.favorite, status: next.status })
+    });
+    annotationsWritable = true;
+  } catch (err) {
     annotationsWritable = false;
-    banner("Sua avaliação ficou guardada neste navegador, mas não salvou no banco (" + res.error.message + "). Rode o arquivo supabase/bruma-web.sql no Supabase uma vez e recarregue.", "error");
-  } else if (res.data && res.data.id) {
-    next.rowId = res.data.id;
-    decisions.set(a.id, next);
+    banner("Sua avaliação ficou guardada neste navegador, mas não salvou no servidor (" + err.message + "). Recarregue a página e tente de novo.", "error");
   }
 }
 
@@ -754,86 +721,34 @@ $("sync-btn").addEventListener("click", async () => {
   const folderId = $("folder-id").value.trim();
   const btn = $("sync-btn");
   if (!folderId) { log("Cole o ID de uma pasta do Drive primeiro."); return; }
-  if (!providerToken) { log("Sem autorização do Drive nesta sessão. Saia e entre de novo."); return; }
   btn.disabled = true;
-  const FOLDER_MIME = "application/vnd.google-apps.folder";
-  const files = [];
-  const queue = [{ id: folderId, path: "01_Studio GH" }];
-  let folders = 0;
+  let queue = null, folders = 0, saved = 0, rounds = 0;
   try {
-    while (queue.length) {
-      const batch = queue.splice(0, 8);
-      await Promise.all(batch.map(async (folder) => {
-        folders++;
-        let pageToken = null;
-        do {
-          const url = "https://www.googleapis.com/drive/v3/files?q=" +
-            encodeURIComponent(`'${folder.id}' in parents and trashed = false`) +
-            "&fields=" + encodeURIComponent("nextPageToken,files(id,name,mimeType,thumbnailLink,size,md5Checksum,modifiedTime,imageMediaMetadata)") +
-            "&pageSize=1000" + (pageToken ? "&pageToken=" + pageToken : "");
-          const res = await fetch(url, { headers: { Authorization: "Bearer " + providerToken } });
-          if (!res.ok) throw new Error("Erro da Drive API (" + res.status + "): " + (await res.text()).slice(0, 300));
-          const data = await res.json();
-          for (const item of data.files || []) {
-            if (item.mimeType === FOLDER_MIME) queue.push({ id: item.id, path: folder.path + "/" + item.name });
-            else files.push({ ...item, _path: folder.path + "/" + item.name });
-          }
-          pageToken = data.nextPageToken || null;
-        } while (pageToken);
-      }));
-      setSync(5, files.length + " arquivos encontrados em " + folders + " pastas...");
+    while (true) {
+      const data = await api("/api/sync", {
+        method: "POST",
+        body: JSON.stringify(queue ? { folder_id: folderId, queue } : { folder_id: folderId })
+      });
+      rounds++;
+      folders += data.folders_scanned || 0;
+      saved += data.files_saved || 0;
+      queue = data.queue || [];
+      const pending = queue.length;
+      setSync(data.done ? 100 : Math.min(95, 5 + Math.round(folders / Math.max(folders + pending, 1) * 90)),
+        saved + " arquivos salvos · " + folders + " pastas varridas" + (pending ? " · " + pending + " na fila" : ""));
+      if (data.done) break;
+      if (rounds > 5000) throw new Error("A varredura passou do limite de lotes. Rode de novo pra continuar de onde parou.");
     }
+    log("Sincronização concluída. " + saved + " arquivos de " + folders + " pastas salvos no catálogo.");
+    triageQueue = [];
+    await loadCatalog();
+    switchTab("galeria");
   } catch (err) {
+    log("A sincronização parou: " + err.message);
+    banner("A sincronização parou no meio. O que já entrou ficou salvo. Toque em Sincronizar pasta de novo pra continuar.", "error");
+  } finally {
     btn.disabled = false;
-    log("A varredura parou: " + err.message);
-    banner("A sincronização parou na varredura. Se foi a autorização de 1 hora, saia, entre de novo e rode outra vez.", "error");
-    return;
   }
-  log(files.length + " arquivos em " + folders + " pastas. Salvando no catálogo...");
-  let { data: galleries } = await sb.from("galleries").select("id").eq("folder_id", folderId).limit(1);
-  let galleryId;
-  if (galleries && galleries.length) galleryId = galleries[0].id;
-  else {
-    const g = await sb.from("galleries").insert({
-      workspace_id: workspaceId, cloud_connection_id: connectionId,
-      title: "01_Studio GH", slug: "studio-gh-" + folderId.slice(0, 8).toLowerCase(), folder_id: folderId
-    }).select("id").single();
-    if (g.error) { btn.disabled = false; log("Erro ao criar galeria: " + g.error.message); return; }
-    galleryId = g.data.id;
-  }
-  let saved = 0, errors = 0, extended = true;
-  for (let i = 0; i < files.length; i += 200) {
-    const chunk = files.slice(i, i + 200);
-    const rows = chunk.map((f) => {
-      const core = {
-        gallery_id: galleryId, provider_file_id: f.id, filename: f.name,
-        thumbnail_url: f.thumbnailLink || null,
-        width: f.imageMediaMetadata ? f.imageMediaMetadata.width : null,
-        height: f.imageMediaMetadata ? f.imageMediaMetadata.height : null
-      };
-      if (!extended) return core;
-      return { ...core, path: f._path, mime_type: f.mimeType,
-        size_bytes: f.size ? Number(f.size) : null,
-        md5_checksum: f.md5Checksum || null, modified_at: f.modifiedTime || null };
-    });
-    let res = await sb.from("assets").upsert(rows, { onConflict: "provider_file_id" });
-    if (res.error && extended) {
-      extended = false;
-      log("O catálogo ainda não tem as colunas novas de caminho e tamanho. Salvando no formato antigo. Rode supabase/bruma-web.sql e sincronize de novo pra liberar duplicatas e saúde completas.");
-      const coreRows = rows.map(({ path, mime_type, size_bytes, md5_checksum, modified_at, ...core }) => core);
-      res = await sb.from("assets").upsert(coreRows, { onConflict: "provider_file_id" });
-    }
-    if (res.error) { errors += chunk.length; log("Erro num lote: " + res.error.message); }
-    else saved += chunk.length;
-    setSync(5 + Math.round((i + chunk.length) / Math.max(files.length, 1) * 95),
-      "Salvando " + (i + chunk.length) + " de " + files.length + "...");
-  }
-  setSync(100, "Sincronização concluída: " + saved + " salvos" + (errors ? ", " + errors + " com erro" : "") + ".");
-  log("Sincronização concluída. " + saved + " de " + files.length + " salvos em assets.");
-  btn.disabled = false;
-  triageQueue = [];
-  await loadCatalog();
-  switchTab("galeria");
 });
 
 /* ---------- exportar ---------- */

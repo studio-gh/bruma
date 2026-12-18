@@ -1,0 +1,98 @@
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const frontend = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const worker = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+const migration = readFileSync(
+  new URL("../migrations/0002_annotations_assets.sql", import.meta.url), "utf8");
+
+test("frontend no longer depends on the old backend", () => {
+  assert.doesNotMatch(frontend, /supabase|SUPABASE_URL|signInWithOAuth/i);
+  assert.match(frontend, /bruma-api\.studio-gh\.workers\.dev/);
+});
+
+test("frontend uses the Cloudflare OAuth and session flow", () => {
+  assert.match(frontend, /\/auth\/google/);
+  assert.match(frontend, /bruma_code/);
+  assert.match(frontend, /\/auth\/exchange/);
+  assert.match(frontend, /\/auth\/me/);
+  assert.match(frontend, /\/auth\/logout/);
+  assert.match(frontend, /Authorization: "Bearer " \+ sessionToken/);
+});
+
+test("frontend consumes catalog, annotations and batched sync", () => {
+  assert.match(frontend, /\/api\/assets\?limit=/);
+  assert.match(frontend, /\/api\/annotations\//);
+  assert.match(frontend, /method: "PUT"/);
+  assert.match(frontend, /data\.done/);
+  assert.match(frontend, /queue/);
+});
+
+test("worker exposes the endpoints consumed by the frontend", () => {
+  for (const route of [
+    "/auth/google",
+    "/auth/google/callback",
+    "/auth/exchange",
+    "/auth/me",
+    "/auth/logout",
+    "/api/galleries",
+    "/api/assets",
+    "/api/annotations",
+    "/api/sync"
+  ]) assert.ok(worker.includes('"' + route + '"'), "Missing route: " + route);
+  assert.match(worker, /\/api\\\/annotations\\\/\(\[\^\/\]\+\)/);
+});
+
+test("worker keeps Drive read only and encrypts tokens", () => {
+  assert.match(worker, /drive\.readonly/);
+  assert.doesNotMatch(worker, /auth\/drive"/);
+  assert.match(worker, /AES-GCM/);
+  assert.match(worker, /access_type: "offline"/);
+});
+
+test("sync indexes every file with metadata, in bounded batches", () => {
+  assert.doesNotMatch(worker, /mimeType\.startsWith\("image\/"\)/);
+  assert.match(worker, /md5Checksum,modifiedTime/);
+  assert.match(worker, /SYNC_FOLDERS_PER_CALL/);
+  assert.match(worker, /folderInfo\.mimeType !== "application\/vnd\.google-apps\.folder"/);
+  assert.match(worker, /ON CONFLICT\(provider_file_id\) DO UPDATE/);
+});
+
+test("annotations are per user and asset, validated", () => {
+  assert.match(worker, /UNIQUE \(user_id, asset_id\)/);
+  assert.match(worker, /ON CONFLICT\(user_id, asset_id\) DO UPDATE/);
+  assert.match(worker, /\["none", "approved", "rejected"\]/);
+});
+
+test("schema migration is idempotent and additive", () => {
+  assert.match(worker, /PRAGMA table_info\(assets\)/);
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS annotations/);
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS annotations/);
+  assert.doesNotMatch(migration, /DROP TABLE|DELETE FROM/i);
+  assert.doesNotMatch(worker, /DROP TABLE/i);
+});
+
+test("worker health route checks D1 and returns a build marker", () => {
+  assert.match(worker, /SELECT 1 AS ok/);
+  assert.match(worker, /database: "connected"/);
+  assert.match(worker, /build: "bruma-cloudflare-galeria-/);
+});
+
+test("frontend handles Google OAuth cancellation and provider errors", () => {
+  assert.match(frontend, /function handleOAuthError\(\)/);
+  assert.match(frontend, /access_denied/);
+  assert.match(frontend, /error_description/);
+  assert.match(frontend, /\.delete\("state"\)/);
+});
+
+test("worker redirects OAuth callback failures back to the Bruma interface", () => {
+  assert.match(worker, /app\.searchParams\.set\("error", e\.status === 400 \? "oauth_failed" : "server_error"\)/);
+  assert.match(worker, /"Set-Cookie": clearCookie/);
+  assert.match(frontend, /oauth_failed/);
+  assert.match(frontend, /server_error/);
+});
+
+test("no secret material in frontend or worker", () => {
+  assert.doesNotMatch(frontend + worker, /GOCSPX-|sb_publishable|service_role/);
+});

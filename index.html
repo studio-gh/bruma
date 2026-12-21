@@ -123,6 +123,12 @@
   .add-results button{display:block; width:100%; text-align:left; margin-bottom:6px; min-height:44px;
     background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:400; font-size:13px;}
   .footer{font-size:12px; color:var(--ink-soft); margin-top:26px;}
+  textarea{border:1px solid var(--line); background:#fff; border-radius:10px; padding:9px 12px; font:inherit; font-size:14px; color:var(--ink); width:100%; resize:vertical;}
+  .share-link-box{display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:#EAF3FA; border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:10px 0;}
+  .share-link-box input{flex:1 1 260px;}
+  .share-row{border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:10px; background:rgba(255,255,255,.65); min-width:0;}
+  .feedback-list{font-size:13px; color:var(--ink-soft); margin-top:10px;}
+  .feedback-list div{padding:6px 0; border-bottom:1px solid var(--line); word-break:break-word;}
 </style>
 </head>
 <body>
@@ -132,6 +138,21 @@
   <p class="tagline">Todas as imagens das suas pastas e subpastas numa visão única, sem entrar em subpasta nenhuma.</p>
 
   <div id="global-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+  <section id="public-section" class="hidden">
+    <div class="card">
+      <h2 id="public-title">Galeria compartilhada</h2>
+      <p id="public-subtitle"></p>
+      <p class="note">Você não precisa de conta. Aprove, rejeite ou comente cada item, o retorno vai direto pra quem compartilhou. Quem tem este link vê as miniaturas destes itens.</p>
+      <div class="row">
+        <input id="public-name" type="text" maxlength="80" placeholder="Seu nome, opcional" style="flex:1 1 220px;">
+        <span class="note" id="public-progress"></span>
+      </div>
+      <div class="progress-track" style="margin-top:12px;"><div class="progress-bar" id="public-bar"></div></div>
+      <p id="public-thanks" class="hidden" style="margin-top:12px;"><b>Obrigado.</b> Você avaliou todos os itens, pode fechar esta página.</p>
+    </div>
+    <div class="card"><div class="grid" id="public-grid"></div></div>
+  </section>
 
   <section class="card" id="login-section">
     <h2>Entrar</h2>
@@ -155,6 +176,7 @@
         <button data-tab="triagem" type="button">Triagem rápida</button>
         <button data-tab="duplicatas" type="button">Duplicatas</button>
         <button data-tab="saude" type="button">Saúde do Drive</button>
+        <button data-tab="links" type="button">Links</button>
         <button data-tab="sync" type="button">Sincronização</button>
       </div>
       <p class="note" style="margin:0;">Nesta versão o Drive é somente leitura. Os grupos são virtuais, guardados no Bruma: selecione imagens e agrupe como versões da mesma obra, sem mover nada no Drive. Mandar pra lixeira continua na versão do Muse por enquanto.</p>
@@ -214,12 +236,23 @@
             <option value="rating">Ordenar: estrelas</option>
           </select>
         </div>
-        <label class="note"><input type="checkbox" id="f-dedupe" checked> Esconder cópias idênticas</label>
+        <div class="row" style="justify-content:space-between;">
+          <label class="note"><input type="checkbox" id="f-dedupe" checked> Esconder cópias idênticas</label>
+          <button type="button" id="share-collection" class="ghost small">Gerar link da coleção</button>
+        </div>
+        <div id="share-created"></div>
         <div class="counters" id="counters" style="margin-top:10px;"></div>
         <div id="selection-bar" class="selection-bar hidden">
           <b id="selection-count"></b>
           <input id="group-name" type="text" placeholder="Nome do grupo, opcional" maxlength="160">
           <button type="button" id="group-create">Agrupar selecionadas</button>
+          <select id="share-expiry" aria-label="Validade do link">
+            <option value="0">Link sem validade</option>
+            <option value="7">Validade: 7 dias</option>
+            <option value="30">Validade: 30 dias</option>
+            <option value="90">Validade: 90 dias</option>
+          </select>
+          <button type="button" id="share-selection">Gerar link de aprovação</button>
           <button type="button" id="selection-clear" class="ghost">Limpar seleção</button>
         </div>
         <div id="gallery-empty" class="hidden">
@@ -244,6 +277,14 @@
 
     <section id="tab-saude" class="hidden">
       <div id="health-wrap"></div>
+    </section>
+
+    <section id="tab-links" class="hidden">
+      <div class="card">
+        <h2>Links de aprovação</h2>
+        <p>Links abrem sem login pra pessoa aprovar, rejeitar e comentar. Quem tem o link vê as miniaturas daqueles itens, e você pode revogar a qualquer momento. Cada link é uma foto do momento: mudanças posteriores na coleção ou no grupo não entram nele. Por segurança, o endereço completo só aparece na hora de criar, copie na hora.</p>
+        <div id="links-list"><p class="note">Carregando...</p></div>
+      </div>
     </section>
 
     <section id="tab-sync" class="hidden">
@@ -342,6 +383,8 @@ function handleOAuthError() {
 
 async function boot() {
   const params = new URLSearchParams(location.search);
+  const shareToken = params.get("share");
+  if (shareToken) { await bootPublic(shareToken); return; }
   const code = params.get("bruma_code");
   if (code) {
     params.delete("bruma_code");
@@ -770,8 +813,10 @@ function groupPanelHtml(g, current) {
     <div class="row">
       <button type="button" class="small" id="group-save">Salvar nome e descrição</button>
       <button type="button" class="ghost small" id="group-dissolve">Desfazer grupo</button>
+      <button type="button" class="small" id="group-share">Gerar link do grupo</button>
     </div>
-    <p class="note" style="margin-top:10px;">Desfazer o grupo não apaga arquivo nenhum, só separa os itens de novo.</p>
+    <p class="note" style="margin-top:10px;">Desfazer o grupo não apaga arquivo nenhum, só separa os itens de novo. O link do grupo abre sem login, com os itens de agora, e pode ser revogado na aba Links.</p>
+    <div id="group-share-created"></div>
     <label class="note">Adicionar item do catálogo</label>
     <input id="group-add-search" type="search" placeholder="Buscar por nome ou caminho">
     <div id="group-add-results" class="add-results"></div>
@@ -801,6 +846,10 @@ function wireGroupPanel(g) {
     if (!confirm("Desfazer este grupo? Nenhum arquivo é apagado, os itens só voltam a aparecer separados.")) return;
     compareAssetId = null;
     groupMutate("/api/groups/" + encodeURIComponent(g.id), { method: "DELETE" }, modalAsset);
+  };
+  $("group-share").onclick = async () => {
+    const data = await createShare({ source_type: "group", group_id: g.id, title: g.name || "" });
+    if (data) showCreatedLink($("group-share-created"), data);
   };
   const search = $("group-add-search");
   search.addEventListener("input", () => {
@@ -926,15 +975,213 @@ document.addEventListener("keydown", async (e) => {
   else if (e.key.toLowerCase() === "a") { await saveDecision(modalAsset, { status: "approved" }); openModal(modalAsset); renderGallery(); }
   else if (e.key.toLowerCase() === "r") { await saveDecision(modalAsset, { status: "rejected" }); openModal(modalAsset); renderGallery(); }
 });
+
+/* ---------- links de aprovacao ---------- */
+async function createShare(payload) {
+  try {
+    const data = await api("/api/shares", { method: "POST", body: JSON.stringify(payload) });
+    banner("Link criado com " + data.share.item_count + " itens. Copie o endereço agora, ele não aparece de novo. Quem tiver o link vê as miniaturas destes itens.", "ok");
+    return data;
+  } catch (err) {
+    banner("Não consegui criar o link: " + err.message, "error");
+    return null;
+  }
+}
+function showCreatedLink(box, data) {
+  if (!box) return;
+  box.innerHTML = `<div class="share-link-box">
+    <input type="text" readonly value="${esc(data.url)}" aria-label="Link de aprovação">
+    <button type="button" class="small" data-copy-link>Copiar link</button>
+    <span class="note">${data.share.item_count} itens, foto do momento${data.share.expires_at ? ", válido até " + esc(String(data.share.expires_at).slice(0, 10)) : ", sem validade"}. Revogável na aba Links.</span>
+  </div>`;
+  const input = box.querySelector("input");
+  box.querySelector("[data-copy-link]").onclick = async () => {
+    try { await navigator.clipboard.writeText(data.url); banner("Link copiado.", "ok"); }
+    catch (err) { input.select(); document.execCommand("copy"); banner("Link selecionado, copie com Ctrl+C.", "ok"); }
+  };
+}
+$("share-selection").addEventListener("click", async () => {
+  if (!selected.size) return;
+  const days = Number($("share-expiry").value);
+  const data = await createShare({
+    source_type: "selection", asset_ids: [...selected],
+    title: $("group-name").value.trim(), expires_in_days: days || undefined
+  });
+  if (data) showCreatedLink($("share-created"), data);
+});
+$("share-collection").addEventListener("click", async () => {
+  const col = $("f-collection").value;
+  if (!col) { banner("Escolha uma coleção no filtro primeiro, aí o link nasce dela inteira.", ""); return; }
+  const count = assets.filter((a) => assetCollection(a) === col).length;
+  if (!confirm("Gerar link da coleção " + col + " com " + count + " itens? Quem tiver o link vê as miniaturas destes itens sem login. É uma foto do momento e pode ser revogado depois.")) return;
+  const title = prompt("Título da página compartilhada:", col.split(" / ")[1] || col);
+  if (title === null) return;
+  const daysText = prompt("Validade em dias, ou deixe vazio pra sem validade:", "");
+  if (daysText === null) return;
+  const days = daysText.trim() ? Number(daysText) : 0;
+  if (daysText.trim() && (!Number.isInteger(days) || days < 1 || days > 365)) { banner("Validade precisa ser de 1 a 365 dias, ou vazia.", "error"); return; }
+  const data = await createShare({ source_type: "collection", collection: col, title: title.trim(), expires_in_days: days || undefined });
+  if (data) showCreatedLink($("share-created"), data);
+});
+async function renderLinks() {
+  const box = $("links-list");
+  try {
+    const data = await api("/api/shares");
+    const shares = data.shares || [];
+    if (!shares.length) {
+      box.innerHTML = '<p class="note">Nenhum link ainda. Selecione imagens na galeria, abra um grupo ou escolha uma coleção e gere o primeiro.</p>';
+      return;
+    }
+    box.innerHTML = shares.map((sh) => {
+      const dead = sh.revoked_at || (sh.expires_at && Date.parse(sh.expires_at) <= Date.now());
+      return `<div class="share-row" data-share="${esc(sh.id)}">
+        <div class="row" style="justify-content:space-between;">
+          <b>${esc(sh.title || sh.source_label)}</b>
+          <span class="note">${sh.revoked_at ? "Revogado" : dead ? "Expirado" : "Ativo"}</span>
+        </div>
+        <p class="note" style="margin:6px 0;">${esc(sh.source_label)} · ${sh.item_count} itens · criado em ${esc(String(sh.created_at).slice(0, 10))}${sh.expires_at ? " · válido até " + esc(String(sh.expires_at).slice(0, 10)) : " · sem validade"}</p>
+        <p class="note" style="margin:6px 0;"><b>${sh.approved}</b> aprovações · <b>${sh.rejected}</b> rejeições · <b>${sh.comments}</b> comentários · <b>${sh.reviewers}</b> pessoa(s)</p>
+        <div class="row">
+          <button type="button" class="ghost small" data-link-feedback>Ver retorno</button>
+          ${sh.revoked_at ? "" : '<button type="button" class="ghost small" data-link-revoke>Revogar link</button>'}
+        </div>
+        <div class="feedback-list hidden"></div>
+      </div>`;
+    }).join("");
+    box.querySelectorAll("[data-share]").forEach((row) => {
+      const id = row.dataset.share;
+      const fbBtn = row.querySelector("[data-link-feedback]");
+      fbBtn.onclick = async () => {
+        const list = row.querySelector(".feedback-list");
+        if (!list.classList.contains("hidden")) { list.classList.add("hidden"); return; }
+        list.innerHTML = "Carregando retorno...";
+        list.classList.remove("hidden");
+        try {
+          const data = await api("/api/shares/" + encodeURIComponent(id) + "/feedback");
+          const fb = data.feedback || [];
+          list.innerHTML = fb.length ? fb.map((f) => `<div>
+            <b>${esc(f.reviewer_name || "Sem nome")}</b> · ${esc(f.filename || "item")} ·
+            ${f.status === "approved" ? "aprovou" : f.status === "rejected" ? "rejeitou" : "comentou"}
+            ${f.comment ? "<br>" + esc(f.comment) : ""}
+            <br><span class="note">${esc(String(f.updated_at).slice(0, 16).replace("T", " "))}</span>
+          </div>`).join("") : "Nenhum retorno ainda neste link.";
+        } catch (err) { list.textContent = "Erro ao carregar o retorno: " + err.message; }
+      };
+      const revokeBtn = row.querySelector("[data-link-revoke]");
+      if (revokeBtn) revokeBtn.onclick = async () => {
+        if (!confirm("Revogar este link? Quem abrir depois vê que ele foi revogado. O retorno já recebido fica guardado.")) return;
+        try {
+          await api("/api/shares/" + encodeURIComponent(id), { method: "DELETE" });
+          banner("Link revogado.", "ok");
+          renderLinks();
+        } catch (err) { banner("Não consegui revogar: " + err.message, "error"); }
+      };
+    });
+  } catch (err) {
+    box.innerHTML = '<p class="note">Erro ao carregar os links: ' + esc(err.message) + "</p>";
+  }
+}
+
+/* ---------- pagina publica do link ---------- */
+let publicState = null;
+function reviewerId() {
+  let id = localStorage.getItem("bruma_reviewer_id");
+  if (!id) {
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem("bruma_reviewer_id", id);
+  }
+  return id;
+}
+async function bootPublic(shareToken) {
+  $("login-section").classList.add("hidden");
+  $("app-section").classList.add("hidden");
+  $("public-section").classList.remove("hidden");
+  document.querySelector(".tagline").textContent = "Galeria compartilhada pra sua avaliação.";
+  const nameInput = $("public-name");
+  nameInput.value = localStorage.getItem("bruma_reviewer_name") || "";
+  nameInput.addEventListener("input", () => localStorage.setItem("bruma_reviewer_name", nameInput.value.trim()));
+  try {
+    const res = await fetch(API + "/api/public/shares/" + encodeURIComponent(shareToken) +
+      "?reviewer_id=" + encodeURIComponent(reviewerId()));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Link inválido.");
+    publicState = { token: shareToken, items: data.items || [], mine: new Map() };
+    for (const f of data.my_feedback || []) publicState.mine.set(String(f.asset_id), f);
+    $("public-title").textContent = data.share.title || "Galeria compartilhada";
+    $("public-subtitle").textContent = data.share.source_label + " · " + publicState.items.length + " itens" +
+      (data.share.expires_at ? " · válido até " + String(data.share.expires_at).slice(0, 10) : "");
+    renderPublic();
+  } catch (err) {
+    $("public-title").textContent = "Este link não está disponível";
+    $("public-subtitle").textContent = err.message;
+    $("public-grid").innerHTML = "";
+  }
+}
+function renderPublic() {
+  const done = publicState.items.filter((a) => {
+    const f = publicState.mine.get(String(a.id));
+    return f && f.status !== "none";
+  }).length;
+  $("public-progress").textContent = done + " de " + publicState.items.length + " avaliados";
+  $("public-bar").style.width = (publicState.items.length ? Math.round(done / publicState.items.length * 100) : 0) + "%";
+  $("public-thanks").classList.toggle("hidden", !(publicState.items.length && done === publicState.items.length));
+  $("public-grid").innerHTML = publicState.items.map((a) => {
+    const f = publicState.mine.get(String(a.id)) || { status: "none", comment: "" };
+    const badge = f.status === "approved" ? '<span class="badge approved">Aprovado</span>'
+      : f.status === "rejected" ? '<span class="badge rejected">Rejeitado</span>' : "";
+    return `<article class="asset" data-public-id="${esc(a.id)}">
+      <div class="thumb">${badge}<span class="fallback">${esc(a.filename || "sem nome")}</span>
+        <img loading="lazy" alt="" src="${esc(thumbUrl(a))}" onerror="this.remove()"></div>
+      <div class="asset-body">
+        <div class="asset-name" title="${esc(a.filename || "")}">${esc(a.filename || "sem nome")}</div>
+        <div class="asset-path">${a.width ? a.width + "×" + a.height + " · " : ""}${fmtBytes(a.size_bytes)}</div>
+        <div class="actions">
+          <button type="button" data-p="ok" class="${f.status === "approved" ? "on-ok" : ""}">Aprovar</button>
+          <button type="button" data-p="bad" class="${f.status === "rejected" ? "on-bad" : ""}">Rejeitar</button>
+        </div>
+        <textarea rows="2" maxlength="1000" placeholder="Comentário, opcional" style="margin-top:8px;">${esc(f.comment || "")}</textarea>
+        <button type="button" class="ghost small" data-p="comment" style="margin-top:6px;">Enviar comentário</button>
+      </div>
+    </article>`;
+  }).join("");
+  $("public-grid").querySelectorAll("[data-public-id]").forEach((card) => {
+    card.querySelectorAll("[data-p]").forEach((btn) => btn.onclick = async () => {
+      const a = publicState.items.find((x) => String(x.id) === card.dataset.publicId);
+      const cur = publicState.mine.get(String(a.id)) || { status: "none", comment: "" };
+      const comment = card.querySelector("textarea").value.trim();
+      let status = cur.status;
+      if (btn.dataset.p === "ok") status = status === "approved" ? "none" : "approved";
+      if (btn.dataset.p === "bad") status = status === "rejected" ? "none" : "rejected";
+      btn.disabled = true;
+      try {
+        const res = await fetch(API + "/api/public/shares/" + encodeURIComponent(publicState.token) + "/feedback", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ asset_id: a.id, status, comment,
+            reviewer_id: reviewerId(), reviewer_name: $("public-name").value.trim() })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Erro ao enviar.");
+        publicState.mine.set(String(a.id), { asset_id: a.id, status, comment });
+        clearBanner();
+        renderPublic();
+      } catch (err) {
+        banner("Não consegui enviar sua avaliação: " + err.message, "error");
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
 /* ---------- abas ---------- */
 function switchTab(name) {
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  for (const t of ["galeria", "triagem", "duplicatas", "saude", "sync"]) {
+  for (const t of ["galeria", "triagem", "duplicatas", "saude", "links", "sync"]) {
     $("tab-" + t).classList.toggle("hidden", t !== name);
   }
   if (name === "triagem") renderTriage();
   if (name === "duplicatas") renderDuplicates();
   if (name === "saude") renderHealth();
+  if (name === "links") renderLinks();
 }
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
 

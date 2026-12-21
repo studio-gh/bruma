@@ -48,74 +48,81 @@ function requireConfig(env) {
   }
 }
 let schemaReady = null;
+let schemaReadyAt = 0;
 function ensureSchema(env) {
-  // Idempotent: adds the gallery columns and the annotations table only when missing.
-  // Mirrors migrations/0002_annotations_assets.sql. Never drops or rewrites data.
-  if (!schemaReady) {
-    schemaReady = (async () => {
-      const info = await env.DB.prepare("PRAGMA table_info(assets)").all();
-      const columns = new Set((info.results || []).map(row => row.name));
-      const wanted = {
-        path: "TEXT",
-        size_bytes: "INTEGER",
-        md5_checksum: "TEXT",
-        modified_at: "TEXT"
-      };
-      for (const [name, type] of Object.entries(wanted)) {
-        if (!columns.has(name)) {
-          await env.DB.prepare("ALTER TABLE assets ADD COLUMN " + name + " " + type).run();
-        }
-      }
-      await env.DB.prepare(`
-        CREATE TABLE IF NOT EXISTS annotations (
-          id TEXT PRIMARY KEY,
-          user_id TEXT NOT NULL,
-          asset_id TEXT NOT NULL,
-          rating INTEGER NOT NULL DEFAULT 0,
-          favorite INTEGER NOT NULL DEFAULT 0,
+  // Idempotent and read-first: only writes when something is actually
+  // missing, so a warm database costs zero D1 writes per cold start.
+  // If creation is blocked (for example the free tier daily write limit),
+  // existing routes keep serving and creation retries on a later isolate.
+  if (schemaReady && Date.now() - schemaReadyAt < 300000) return schemaReady;
+  schemaReadyAt = Date.now();
+  schemaReady = (async () => {
+    const tables = new Set(((await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table'").all()).results || []).map(r => r.name));
+    const info = await env.DB.prepare("PRAGMA table_info(assets)").all();
+    const columns = new Set((info.results || []).map(row => row.name));
+    const wanted = { path: "TEXT", size_bytes: "INTEGER", md5_checksum: "TEXT", modified_at: "TEXT" };
+    for (const [name, type] of Object.entries(wanted)) {
+      if (!columns.has(name)) await env.DB.prepare("ALTER TABLE assets ADD COLUMN " + name + " " + type).run();
+    }
+    const creates = {
+      annotations: `CREATE TABLE IF NOT EXISTS annotations (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+          rating INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0,
           status TEXT NOT NULL DEFAULT 'none',
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-          UNIQUE (user_id, asset_id)
-        )
-      `).run();
-      await env.DB.prepare(
-        "CREATE INDEX IF NOT EXISTS idx_annotations_user ON annotations (user_id)"
-      ).run();
-      await env.DB.prepare(
-        "CREATE INDEX IF NOT EXISTS idx_assets_gallery ON assets (gallery_id)"
-      ).run();
-      // Mirrors migrations/0003_groups.sql. Virtual groups live only in D1;
-      // nothing is created, moved or renamed in Google Drive.
-      await env.DB.prepare(`
-        CREATE TABLE IF NOT EXISTS groups (
-          id TEXT PRIMARY KEY,
-          workspace_id TEXT NOT NULL,
-          user_id TEXT NOT NULL,
-          name TEXT NOT NULL DEFAULT '',
-          description TEXT NOT NULL DEFAULT '',
+          UNIQUE (user_id, asset_id))`,
+      groups: `CREATE TABLE IF NOT EXISTS groups (
+          id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
           cover_asset_id TEXT,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
-          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )
-      `).run();
-      await env.DB.prepare(`
-        CREATE TABLE IF NOT EXISTS group_items (
-          group_id TEXT NOT NULL,
-          asset_id TEXT NOT NULL UNIQUE,
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+      group_items: `CREATE TABLE IF NOT EXISTS group_items (
+          group_id TEXT NOT NULL, asset_id TEXT NOT NULL UNIQUE,
           position INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
-          PRIMARY KEY (group_id, asset_id)
-        )
-      `).run();
-      await env.DB.prepare(
-        "CREATE INDEX IF NOT EXISTS idx_groups_workspace ON groups (workspace_id)"
-      ).run();
-      await env.DB.prepare(
-        "CREATE INDEX IF NOT EXISTS idx_group_items_group ON group_items (group_id, position)"
-      ).run();
-    })().catch(error => { schemaReady = null; throw error; });
-  }
+          PRIMARY KEY (group_id, asset_id))`,
+      shares: `CREATE TABLE IF NOT EXISTS shares (
+          id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT '',
+          source_type TEXT NOT NULL DEFAULT 'selection', source_label TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), expires_at TEXT, revoked_at TEXT)`,
+      share_items: `CREATE TABLE IF NOT EXISTS share_items (
+          share_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+          position INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (share_id, asset_id))`,
+      share_feedback: `CREATE TABLE IF NOT EXISTS share_feedback (
+          id TEXT PRIMARY KEY, share_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+          reviewer_id TEXT NOT NULL, reviewer_name TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'none', comment TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (share_id, asset_id, reviewer_id))`
+    };
+    let createdAny = false;
+    for (const [name, sql] of Object.entries(creates)) {
+      if (!tables.has(name)) {
+        try { await env.DB.prepare(sql).run(); createdAny = true; }
+        catch (error) { console.error("Bruma schema create deferred for " + name + ":", error); }
+      }
+    }
+    if (createdAny) {
+      for (const sql of [
+        "CREATE INDEX IF NOT EXISTS idx_annotations_user ON annotations (user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_assets_gallery ON assets (gallery_id)",
+        "CREATE INDEX IF NOT EXISTS idx_groups_workspace ON groups (workspace_id)",
+        "CREATE INDEX IF NOT EXISTS idx_group_items_group ON group_items (group_id, position)",
+        "CREATE INDEX IF NOT EXISTS idx_shares_workspace ON shares (workspace_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_share_items_share ON share_items (share_id, position)",
+        "CREATE INDEX IF NOT EXISTS idx_share_feedback_share ON share_feedback (share_id, asset_id)"
+      ]) {
+        try { await env.DB.prepare(sql).run(); }
+        catch (error) { console.error("Bruma index create deferred:", error); }
+      }
+    }
+  })().catch(error => { schemaReady = null; throw error; });
   return schemaReady;
 }
 function redirect(url, headers = {}) {
@@ -621,6 +628,175 @@ async function reorderGroup(req, env, user, groupId) {
   return json({ success: true, group: await groupPayload(env, w.id, await groupRow(env, w.id, groupId)) });
 }
 
+/* ---------- links de aprovacao (snapshot, token com hash) ---------- */
+const SHARE_MAX_ITEMS = 5000;
+async function resolveShareItems(env, workspaceId, body) {
+  const type = body.source_type;
+  if (type === "selection") {
+    const ids = await validateAssetIds(env, workspaceId, body.asset_ids, { min: 1, max: 1000 });
+    return { type, label: cleanText(body.source_label, 200) || "Seleção", ids };
+  }
+  if (type === "group") {
+    const group = await groupRow(env, workspaceId, String(body.group_id || ""));
+    const rows = await env.DB.prepare(
+      "SELECT asset_id FROM group_items WHERE group_id = ? ORDER BY position ASC, created_at ASC LIMIT ?"
+    ).bind(group.id, SHARE_MAX_ITEMS).all();
+    const ids = (rows.results || []).map(r => r.asset_id);
+    if (!ids.length) throw new HttpError(400, "Group has no items to share");
+    return { type, label: group.name || "Grupo sem nome", ids };
+  }
+  if (type === "collection") {
+    const label = cleanText(body.collection, 300);
+    const parts = label.split(" / ");
+    if (parts.length !== 2 || !parts[0] || !parts[1]) throw new HttpError(400, "collection must look like Area / Collection");
+    const like = "%/" + parts[0].replace(/[%_\\]/g, "\\$&") + "/" + parts[1].replace(/[%_\\]/g, "\\$&") + "/%";
+    const rows = await env.DB.prepare(`
+      SELECT a.id FROM assets a JOIN galleries g ON g.id = a.gallery_id
+      WHERE g.workspace_id = ? AND a.path LIKE ? ESCAPE '\\'
+      ORDER BY a.path COLLATE NOCASE LIMIT ?
+    `).bind(workspaceId, like, SHARE_MAX_ITEMS).all();
+    const ids = (rows.results || []).map(r => r.id);
+    if (!ids.length) throw new HttpError(404, "Collection not found or empty");
+    return { type, label, ids };
+  }
+  throw new HttpError(400, "source_type must be selection, group or collection");
+}
+async function createShare(req, env, user) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const { type, label, ids } = await resolveShareItems(env, w.id, body);
+  let expiresAt = null;
+  if (body.expires_in_days !== undefined && body.expires_in_days !== null && body.expires_in_days !== 0) {
+    const days = Number(body.expires_in_days);
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw new HttpError(400, "expires_in_days must be 1 to 365");
+    expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+  }
+  const publicToken = token(32);
+  const id = token(16);
+  await env.DB.prepare(`
+    INSERT INTO shares (id, workspace_id, user_id, token_hash, title, source_type, source_label, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(id, w.id, user.user_id, await digest(publicToken),
+    cleanText(body.title, 200) || label, type, label, expiresAt).run();
+  const statements = ids.map((assetId, i) => env.DB.prepare(
+    "INSERT INTO share_items (share_id, asset_id, position) VALUES (?, ?, ?)"
+  ).bind(id, assetId, i));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  return json({
+    success: true,
+    share: { id, title: cleanText(body.title, 200) || label, source_type: type, source_label: label,
+      item_count: ids.length, expires_at: expiresAt, snapshot: true },
+    token: publicToken,
+    url: env.APP_URL + "?share=" + publicToken
+  }, 201);
+}
+async function shareSummary(env, share) {
+  const counts = await env.DB.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM share_items WHERE share_id = ?) AS item_count,
+      SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
+      SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+      SUM(CASE WHEN comment <> '' THEN 1 ELSE 0 END) AS comments,
+      COUNT(DISTINCT reviewer_id) AS reviewers
+    FROM share_feedback WHERE share_id = ?
+  `).bind(share.id, share.id).first();
+  return { ...share, item_count: counts?.item_count || 0, approved: counts?.approved || 0,
+    rejected: counts?.rejected || 0, comments: counts?.comments || 0, reviewers: counts?.reviewers || 0 };
+}
+async function listShares(env, user) {
+  const w = await workspaceFor(env, user.user_id);
+  const rows = await env.DB.prepare(`
+    SELECT id, title, source_type, source_label, created_at, expires_at, revoked_at
+    FROM shares WHERE workspace_id = ? ORDER BY created_at DESC
+  `).bind(w.id).all();
+  const shares = [];
+  for (const share of rows.results || []) shares.push(await shareSummary(env, share));
+  return json({ shares });
+}
+async function shareFeedback(env, user, shareId) {
+  const w = await workspaceFor(env, user.user_id);
+  const share = await env.DB.prepare(`
+    SELECT id, title, source_type, source_label, created_at, expires_at, revoked_at
+    FROM shares WHERE id = ? AND workspace_id = ?
+  `).bind(shareId, w.id).first();
+  if (!share) throw new HttpError(404, "Share not found");
+  const rows = await env.DB.prepare(`
+    SELECT f.asset_id, a.filename, f.reviewer_id, f.reviewer_name, f.status, f.comment, f.updated_at
+    FROM share_feedback f JOIN assets a ON a.id = f.asset_id
+    WHERE f.share_id = ? ORDER BY f.updated_at DESC LIMIT 5000
+  `).bind(shareId).all();
+  return json({ share: await shareSummary(env, share), feedback: rows.results || [] });
+}
+async function revokeShare(env, user, shareId) {
+  const w = await workspaceFor(env, user.user_id);
+  const result = await env.DB.prepare(
+    "UPDATE shares SET revoked_at = datetime('now') WHERE id = ? AND workspace_id = ? AND revoked_at IS NULL"
+  ).bind(shareId, w.id).run();
+  if (!result.meta?.changes) throw new HttpError(404, "Share not found or already revoked");
+  return json({ success: true, revoked: true });
+}
+async function publicShare(env, publicToken) {
+  if (!/^[a-f0-9]{64}$/.test(publicToken || "")) throw new HttpError(404, "Link inválido.");
+  const share = await env.DB.prepare(
+    "SELECT id, title, source_label, expires_at, revoked_at FROM shares WHERE token_hash = ?"
+  ).bind(await digest(publicToken)).first();
+  if (!share) throw new HttpError(404, "Link inválido.");
+  if (share.revoked_at) throw new HttpError(410, "Este link foi revogado por quem compartilhou.");
+  if (share.expires_at && Date.parse(share.expires_at) <= Date.now()) throw new HttpError(410, "Este link expirou.");
+  return share;
+}
+async function getPublicShare(req, env, publicToken) {
+  checkOrigin(req, env);
+  const share = await publicShare(env, publicToken);
+  const rows = await env.DB.prepare(`
+    SELECT a.id, a.provider_file_id, a.filename, a.thumbnail_url, a.width, a.height,
+      a.mime_type, a.size_bytes
+    FROM share_items si JOIN assets a ON a.id = si.asset_id
+    WHERE si.share_id = ? ORDER BY si.position ASC LIMIT ?
+  `).bind(share.id, SHARE_MAX_ITEMS).all();
+  const reviewerId = cleanText(new URL(req.url).searchParams.get("reviewer_id"), 64);
+  let mine = [];
+  if (reviewerId) {
+    const fb = await env.DB.prepare(
+      "SELECT asset_id, status, comment, reviewer_name FROM share_feedback WHERE share_id = ? AND reviewer_id = ?"
+    ).bind(share.id, reviewerId).all();
+    mine = fb.results || [];
+  }
+  return json({ share: { title: share.title, source_label: share.source_label, expires_at: share.expires_at },
+    items: rows.results || [], my_feedback: mine });
+}
+async function postPublicFeedback(req, env, publicToken) {
+  checkOrigin(req, env);
+  const share = await publicShare(env, publicToken);
+  const body = await req.json().catch(() => ({}));
+  const assetId = typeof body.asset_id === "string" ? body.asset_id : "";
+  const status = body.status === undefined ? "none" : body.status;
+  const comment = cleanText(body.comment, 1000);
+  const reviewerName = cleanText(body.reviewer_name, 80);
+  const reviewerId = cleanText(body.reviewer_id, 64);
+  if (!assetId || assetId.length > 128) throw new HttpError(400, "asset_id required");
+  if (!["none", "approved", "rejected"].includes(status)) throw new HttpError(400, "status must be none, approved or rejected");
+  if (!reviewerId) throw new HttpError(400, "reviewer_id required");
+  const item = await env.DB.prepare(
+    "SELECT asset_id FROM share_items WHERE share_id = ? AND asset_id = ?"
+  ).bind(share.id, assetId).first();
+  if (!item) throw new HttpError(404, "Item is not part of this link");
+  if (status === "none" && !comment) {
+    await env.DB.prepare("DELETE FROM share_feedback WHERE share_id = ? AND asset_id = ? AND reviewer_id = ?")
+      .bind(share.id, assetId, reviewerId).run();
+    return json({ success: true, asset_id: assetId, status, comment });
+  }
+  await env.DB.prepare(`
+    INSERT INTO share_feedback (id, share_id, asset_id, reviewer_id, reviewer_name, status, comment)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(share_id, asset_id, reviewer_id) DO UPDATE SET
+      reviewer_name = excluded.reviewer_name, status = excluded.status,
+      comment = excluded.comment, updated_at = datetime('now')
+  `).bind(token(16), share.id, assetId, reviewerId, reviewerName, status, comment).run();
+  return json({ success: true, asset_id: assetId, status, comment });
+}
+
+
 async function route(req, env) {
   const u = new URL(req.url);
   if (req.method === "OPTIONS") {
@@ -632,7 +808,7 @@ async function route(req, env) {
     try {
       const result = await env.DB.prepare("SELECT 1 AS ok").first();
       if (result?.ok !== 1) throw new Error("D1 health query returned an unexpected result");
-      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v3", build: "bruma-grupos-20261221" });
+      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v4", build: "bruma-links-20261221" });
     } catch (error) {
       console.error("Bruma D1 health check failed:", error);
       return json({ app: "Bruma API", status: "degraded", database: "unavailable" }, 503);
@@ -653,6 +829,10 @@ async function route(req, env) {
     }
   }
   if (u.pathname === "/auth/exchange" && req.method === "POST") return exchange(req, env);
+  const publicFeedback = u.pathname.match(/^\/api\/public\/shares\/([^/]+)\/feedback$/);
+  if (publicFeedback && req.method === "POST") return postPublicFeedback(req, env, decodeURIComponent(publicFeedback[1]));
+  const publicGet = u.pathname.match(/^\/api\/public\/shares\/([^/]+)$/);
+  if (publicGet && req.method === "GET") return getPublicShare(req, env, decodeURIComponent(publicGet[1]));
   const { user, bearer } = await auth(req, env);
   if (u.pathname === "/auth/me" && req.method === "GET") return json({ user });
   if (u.pathname === "/auth/logout" && req.method === "POST") {
@@ -676,6 +856,12 @@ async function route(req, env) {
   const group = u.pathname.match(/^\/api\/groups\/([^/]+)$/);
   if (group && req.method === "PUT") return updateGroup(req, env, user, decodeURIComponent(group[1]));
   if (group && req.method === "DELETE") return deleteGroup(env, user, decodeURIComponent(group[1]));
+  if (u.pathname === "/api/shares" && req.method === "GET") return listShares(env, user);
+  if (u.pathname === "/api/shares" && req.method === "POST") return createShare(req, env, user);
+  const shareFb = u.pathname.match(/^\/api\/shares\/([^/]+)\/feedback$/);
+  if (shareFb && req.method === "GET") return shareFeedback(env, user, decodeURIComponent(shareFb[1]));
+  const shareOne = u.pathname.match(/^\/api\/shares\/([^/]+)$/);
+  if (shareOne && req.method === "DELETE") return revokeShare(env, user, decodeURIComponent(shareOne[1]));
   const assets = u.pathname.match(/^\/api\/galleries\/([^/]+)\/assets$/);
   if (assets && req.method === "GET") return listAssets(env, user, decodeURIComponent(assets[1]));
   const del = u.pathname.match(/^\/api\/galleries\/([^/]+)$/);

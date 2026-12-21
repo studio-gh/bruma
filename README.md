@@ -6,6 +6,8 @@ favoritos, aprovação, triagem rápida, duplicatas exatas e Saúde do Drive.
 Os arquivos nunca mudam de lugar. O Drive é somente leitura nesta versão:
 mandar pra lixeira continua na versão do Muse. Os grupos são virtuais,
 guardados no D1: pilha de versões da mesma obra, sem tocar no Drive.
+Links de aprovação abrem sem login pra pessoa aprovar, rejeitar e
+comentar os itens compartilhados.
 
 ## Arquitetura
 
@@ -36,6 +38,22 @@ guardados no D1: pilha de versões da mesma obra, sem tocar no Drive.
   (desfaz o grupo, não apaga arquivos), `POST /api/groups/:id/items`,
   `DELETE /api/groups/:id/items/:assetId`, `PUT /api/groups/:id/order`.
   Um arquivo pertence a no máximo um grupo.
+- `POST /api/shares` (dono): cria link a partir de seleção
+  (`{source_type: "selection", asset_ids}`), grupo
+  (`{source_type: "group", group_id}`) ou coleção
+  (`{source_type: "collection", collection: "Área / Coleção"}`), com
+  `title` e `expires_in_days` opcionais. O link é um snapshot: os itens
+  ficam congelados no momento da criação e mudanças posteriores na
+  coleção ou no grupo não entram nele. Só o hash do token fica no banco,
+  o endereço completo aparece uma única vez, na criação.
+  `GET /api/shares` lista com contagens, `GET /api/shares/:id/feedback`
+  mostra o retorno por item e por pessoa, `DELETE /api/shares/:id`
+  revoga. Sem teto de links.
+- `GET /api/public/shares/:token` e
+  `POST /api/public/shares/:token/feedback` (público, sem login): só os
+  itens daquele link, sem caminho do Drive. Quem tem o link vê as
+  miniaturas daqueles itens. Link revogado ou expirado responde erro
+  claro. Aprovar, rejeitar e comentar por item, com nome opcional.
 - `POST /api/sync` (`{folder_id}` na primeira chamada, depois
   `{folder_id, queue}` até `done: true`). Varre em lotes de pastas pra
   respeitar o limite de subrequests do Worker, salva todos os arquivos
@@ -55,6 +73,10 @@ PRAGMA. Nada é apagado. Rodar o SQL na mão no D1 também funciona.
 A migração `migrations/0003_groups.sql` cria `groups` e `group_items`
 (ordem dos itens, capa, nome e descrição), também idempotente e aplicada
 pelo Worker na primeira requisição. Health responde `version: "d1-v3"`.
+
+A migração `migrations/0004_shares.sql` cria `shares`, `share_items` e
+`share_feedback`, idempotente e aplicada pelo Worker na primeira
+requisição. Health responde `version: "d1-v4"`.
 
 ## Variáveis do Worker
 
@@ -84,7 +106,7 @@ Secrets (só no painel do Cloudflare, nunca no repositório):
 2. O Worker é publicado à parte: `wrangler deploy` com login na conta, ou
    colando `worker/index.js` no editor do painel do Cloudflare.
    Publicar o Worker novo não apaga variáveis, secrets nem o D1.
-3. Conferir `GET /health` respondendo `version: "d1-v2"`.
+3. Conferir `GET /health` respondendo `version: "d1-v4"`.
 4. Abrir o site, entrar com o Google e sincronizar a pasta
    `01_Studio GH` (`1TUPpPJkNPq4yA69L4vRMuXu5P5slNYkk`).
 

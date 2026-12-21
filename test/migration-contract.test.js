@@ -76,7 +76,7 @@ test("schema migration is idempotent and additive", () => {
 test("worker health route checks D1 and returns a build marker", () => {
   assert.match(worker, /SELECT 1 AS ok/);
   assert.match(worker, /database: "connected"/);
-  assert.match(worker, /build: "bruma-(grupos|links)-/);
+  assert.match(worker, /build: "bruma-(grupos|links|duplicatas)-/);
 });
 
 test("frontend handles Google OAuth cancellation and provider errors", () => {
@@ -109,7 +109,7 @@ test("virtual groups live in D1, never in Drive", () => {
   assert.ok(worker.includes("groups\\/([^/]+)\\/order"));
   assert.ok(worker.includes("groups\\/([^/]+)\\/items"));
   assert.match(worker, /already belong to another group/);
-  assert.match(worker, /version: "d1-v[34]"/);
+  assert.match(worker, /version: "d1-v[345]"/);
 });
 
 test("frontend groups as a version stack with side panel", () => {
@@ -132,8 +132,7 @@ test("approval links are snapshots with hashed tokens", () => {
   assert.doesNotMatch(sharesMigration, /DROP TABLE|DELETE FROM/i);
   assert.match(worker, /digest\(publicToken\)/);
   assert.match(worker, /source_type must be selection, group or collection/);
-  assert.match(worker, /version: "d1-v4"/);
-  assert.match(worker, /build: "bruma-links-/);
+  assert.match(worker, /version: "d1-v[45]"/);
 });
 
 test("public share endpoints expose only shared items", () => {
@@ -153,5 +152,34 @@ test("frontend creates links and renders the public approval page", () => {
   assert.match(frontend, /public-progress/);
   assert.match(frontend, /Revogar link/);
   assert.match(frontend, /foto do momento/);
+  assert.doesNotMatch(frontend, /—/);
+});
+
+const dupMigration = readFileSync(
+  new URL("../migrations/0005_duplicate_decisions.sql", import.meta.url), "utf8");
+
+test("duplicate decisions live in D1, cleanup stays out of the site", () => {
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS duplicate_decisions/);
+  assert.match(dupMigration, /UNIQUE \(workspace_id, md5_checksum\)/);
+  assert.doesNotMatch(dupMigration, /DROP TABLE|DELETE FROM/i);
+  assert.ok(worker.includes('"/api/duplicates/decisions"'));
+  assert.ok(worker.includes("duplicates\\/decisions\\/([^/]+)"));
+  assert.match(worker, /A copia escolhida nao pertence a este grupo/);
+  assert.match(worker, /version: "d1-v5"/);
+  assert.match(worker, /build: "bruma-duplicatas-/);
+  assert.doesNotMatch(worker, /trashed\s*:\s*true|method:\s*\"PATCH\"|method:\s*\"DELETE\"[^}]*drive/i);
+});
+
+test("frontend duplicates are visual with a cleanup queue", () => {
+  assert.match(frontend, /Duplicatas exatas, decidindo vendo/);
+  assert.match(frontend, /Manter esta, marcar as outras/);
+  assert.match(frontend, /Fila de limpeza/);
+  assert.match(frontend, /Exportar fila JSON/);
+  assert.match(frontend, /Exportar fila CSV/);
+  assert.match(frontend, /Copiar resumo pro Jake/);
+  assert.match(frontend, /Este site não apaga nada do Drive/);
+  assert.match(frontend, /nunca exclusão permanente/);
+  assert.match(frontend, /Abrir no Drive/);
+  assert.match(frontend, /\/api\/duplicates\/decisions/);
   assert.doesNotMatch(frontend, /—/);
 });

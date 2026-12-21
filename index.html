@@ -122,6 +122,27 @@
   .compare-grid figcaption{font-size:12px; color:var(--ink-soft); word-break:break-word;}
   .add-results button{display:block; width:100%; text-align:left; margin-bottom:6px; min-height:44px;
     background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:400; font-size:13px;}
+
+  .dup-group{border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px; background:rgba(255,255,255,.65); min-width:0;}
+  .dup-head{display:grid; grid-template-columns:180px minmax(0,1fr); gap:16px; align-items:start; margin-bottom:12px;}
+  @media (max-width:560px){ .dup-head{grid-template-columns:minmax(0,1fr);} }
+  .dup-hero{position:relative; aspect-ratio:4/3; border-radius:14px; overflow:hidden; background:linear-gradient(160deg,#DCECF8,#F4FAFE);
+    display:flex; align-items:center; justify-content:center; padding:14px; text-align:center; cursor:pointer;}
+  .dup-hero img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover;}
+  .dup-hero .fallback{font-size:13px; font-weight:700; color:var(--ink-soft); word-break:break-word;}
+  .dup-copies{display:grid; grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr)); gap:10px;}
+  .dup-copy{border:1px solid var(--line); border-radius:14px; padding:10px; background:#fff; min-width:0;}
+  .dup-copy.keep{border-color:var(--ok); background:#EFF8F3;}
+  .dup-copy.marked{border-color:var(--bad); background:#FDF1F1;}
+  .dup-copy .thumb{aspect-ratio:16/10; border-radius:10px; margin-bottom:8px;}
+  .dup-copy .where{font-size:13px; font-weight:700; word-break:break-word;}
+  .dup-copy .path{font-size:11px; color:var(--ink-soft); word-break:break-all; margin:2px 0 6px;}
+  .dup-copy .meta{font-size:12px; color:var(--ink-soft); margin-bottom:8px;}
+  .dup-tag{display:inline-block; font-size:11px; font-weight:700; border-radius:999px; padding:2px 9px; margin-bottom:6px; background:#EAF3FA; color:var(--blue-deep);}
+  .dup-tag.keep{background:#E2F4EC; color:var(--ok);} .dup-tag.marked{background:#FCE8E8; color:var(--bad);}
+  .dup-actions{display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;}
+  .dup-actions button{min-height:44px;}
+  .queue-box{background:#FFF8E8; border:1px solid rgba(176,122,30,.4); border-radius:16px; padding:16px; margin-bottom:16px;}
   .footer{font-size:12px; color:var(--ink-soft); margin-top:26px;}
   textarea{border:1px solid var(--line); background:#fff; border-radius:10px; padding:9px 12px; font:inherit; font-size:14px; color:var(--ink); width:100%; resize:vertical;}
   .share-link-box{display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:#EAF3FA; border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:10px 0;}
@@ -360,6 +381,9 @@ let groups = [];            // grupos virtuais vindos de /api/groups
 let groupByAsset = new Map(); // asset_id -> group
 let selected = new Set();   // asset_ids selecionados pra agrupar
 let compareAssetId = null;
+let dupDecisions = new Map(); // md5 -> {keep_asset_id, status}
+let dupVisible = 30;
+let dupFilters = { q: "", area: "all", type: "all", sort: "reclaim", state: "pending" };
 
 function handleOAuthError() {
   const params = new URLSearchParams(location.search);
@@ -526,6 +550,7 @@ async function loadCatalog() {
     if (!decisions.has(assetId) && assets.some((a) => String(a.id) === assetId)) decisions.set(assetId, d);
   }
   await loadGroups();
+  await loadDupDecisions();
   buildCollectionFilter();
   buildTypeFilter();
   renderAll();
@@ -546,6 +571,21 @@ async function loadGroups() {
   }
   groupByAsset = new Map();
   for (const g of groups) for (const item of g.items || []) groupByAsset.set(String(item.asset_id), g);
+}
+
+async function loadDupDecisions() {
+  dupDecisions = new Map();
+  try {
+    const data = await api("/api/duplicates/decisions");
+    for (const d of data.decisions || []) dupDecisions.set(d.md5_checksum, d);
+  } catch (err) { /* tabela pode nascer depois da cota diaria */ }
+  try {
+    const local = JSON.parse(localStorage.getItem("bruma_dup_decisions_backup") || "{}");
+    for (const [md5, d] of Object.entries(local)) if (!dupDecisions.has(md5)) dupDecisions.set(md5, d);
+  } catch (err) { /* backup local invalido, ignora */ }
+}
+function backupDupDecisions() {
+  localStorage.setItem("bruma_dup_decisions_backup", JSON.stringify(Object.fromEntries(dupDecisions)));
 }
 function groupAssets(g) {
   return (g.items || []).map((item) => assets.find((a) => String(a.id) === String(item.asset_id))).filter(Boolean);
@@ -1248,29 +1288,251 @@ function duplicateGroups() {
     if (!by.has(key)) by.set(key, []);
     by.get(key).push(a);
   }
-  return [...by.values()].filter((g) => g.length > 1)
-    .map((g) => ({ copies: g, reclaim: g.slice(1).reduce((s, a) => s + (a.size_bytes || a.size || 0), 0) }))
+  return [...by.entries()].filter(([, g]) => g.length > 1)
+    .map(([md5, g]) => {
+      const size = Math.max(...g.map((a) => a.size_bytes || a.size || 0));
+      return { md5, copies: g, size, reclaim: size * (g.length - 1) };
+    })
     .sort((x, y) => y.reclaim - x.reclaim);
 }
+function suggestedKeep(g) {
+  const rank = (a) => {
+    const area = assetArea(a);
+    let score = LIVE_AREAS.includes(area) ? 0 : 100;
+    if ((assetPath(a)).includes("Playbook takeout")) score += 50;
+    if ((assetPath(a)).includes("Copy of")) score += 10;
+    return score;
+  };
+  return [...g.copies].sort((x, y) => rank(x) - rank(y)
+    || String(x.modified_at || "").localeCompare(String(y.modified_at || "")))[0];
+}
+function dupDecision(g) { return dupDecisions.get(g.md5) || null; }
+function cleanupQueue(groups) {
+  const items = [];
+  for (const g of groups) {
+    const d = dupDecision(g);
+    if (!d || d.status !== "decided" || !d.keep_asset_id) continue;
+    const keep = g.copies.find((a) => String(a.id) === String(d.keep_asset_id));
+    if (!keep) continue;
+    for (const a of g.copies) if (String(a.id) !== String(d.keep_asset_id)) {
+      items.push({ md5: g.md5, keep, remove: a });
+    }
+  }
+  return items;
+}
+function shortPath(a) {
+  const parts = assetPath(a).split("/").filter(Boolean);
+  if (parts.length <= 4) return assetPath(a);
+  return parts.slice(0, 3).join(" / ") + " / ... / " + parts.slice(-2).join(" / ");
+}
+function fmtDate(a) {
+  const raw = a.modified_at || a.created_at || "";
+  const d = new Date(raw);
+  return isNaN(d) ? "data desconhecida" : d.toLocaleDateString("pt-BR");
+}
+async function saveDupDecision(g, keepId, status) {
+  if (status === "none") dupDecisions.delete(g.md5);
+  else dupDecisions.set(g.md5, { md5_checksum: g.md5, keep_asset_id: keepId, status });
+  backupDupDecisions();
+  renderDuplicates();
+  try {
+    if (status === "none") await api("/api/duplicates/decisions/" + encodeURIComponent(g.md5), { method: "DELETE" });
+    else await api("/api/duplicates/decisions/" + encodeURIComponent(g.md5), {
+      method: "PUT", body: JSON.stringify({ keep_asset_id: keepId, status })
+    });
+  } catch (err) {
+    banner("Decisão guardada neste navegador, mas não salvou no servidor: " + err.message, "error");
+  }
+}
+function downloadFile(name, text, type) {
+  const blob = new Blob([text], { type });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);
+}
 function renderDuplicates() {
-  const groups = duplicateGroups();
+  const all = duplicateGroups();
   const card = $("dup-card");
   if (!assets.some((a) => a.md5_checksum || a.md5)) {
     card.innerHTML = `<h2>Duplicatas</h2><p>Seu catálogo ainda não tem a impressão de conteúdo dos arquivos. Rode uma sincronização nova na aba Sincronização pra esta tela funcionar.</p>`;
     return;
   }
-  const extra = groups.reduce((s, g) => s + g.copies.length - 1, 0);
-  const reclaim = groups.reduce((s, g) => s + g.reclaim, 0);
-  card.innerHTML = `<h2>Duplicatas exatas</h2>
-    <p><b>${groups.length}</b> grupos · <b>${extra}</b> cópias extras · <b>${fmtBytes(reclaim)}</b> recuperáveis.</p>
-    <p class="note">Aqui você só enxerga. Limpar cópia com conferência visual continua na versão do Muse, porque esta versão é somente leitura no Drive.</p>
-    <table><tr><th>Arquivo</th><th>Cópias</th><th>Recuperável</th><th>Onde moram</th></tr>
-    ${groups.slice(0, 60).map((g) => `<tr>
-      <td><b>${esc(g.copies[0].filename || "")}</b></td>
-      <td>${g.copies.length}</td><td>${fmtBytes(g.reclaim)}</td>
-      <td>${g.copies.map((a) => esc(assetPath(a))).join("<br>")}</td></tr>`).join("")}
-    </table>
-    ${groups.length > 60 ? `<p class="note">Mostrando os 60 maiores de ${groups.length} grupos.</p>` : ""}`;
+  const extra = all.reduce((s, g) => s + g.copies.length - 1, 0);
+  const reclaim = all.reduce((s, g) => s + g.reclaim, 0);
+  const queue = cleanupQueue(all);
+  const queueBytes = queue.reduce((s, i) => s + (i.remove.size_bytes || i.remove.size || 0), 0);
+  const resolved = all.filter((g) => { const d = dupDecision(g); return d && d.status === "decided"; }).length;
+  const skipped = all.filter((g) => { const d = dupDecision(g); return d && d.status === "skipped"; }).length;
+
+  const f = dupFilters;
+  let list = all.filter((g) => {
+    const d = dupDecision(g);
+    if (f.state === "pending" && d) return false;
+    if (f.state === "decided" && (!d || d.status !== "decided")) return false;
+    if (f.state === "skipped" && (!d || d.status !== "skipped")) return false;
+    if (f.area !== "all" && !g.copies.some((a) => assetArea(a) === f.area)) return false;
+    if (f.type !== "all" && !g.copies.some((a) => assetInType(a, f.type))) return false;
+    if (f.q && !g.copies.some((a) => assetPath(a).toLowerCase().includes(f.q))) return false;
+    return true;
+  });
+  const by = {
+    reclaim: (x, y) => y.reclaim - x.reclaim,
+    copies: (x, y) => y.copies.length - x.copies.length || y.reclaim - x.reclaim,
+    name: (x, y) => (x.copies[0].filename || "").localeCompare(y.copies[0].filename || ""),
+    size: (x, y) => y.size - x.size
+  };
+  list.sort(by[f.sort] || by.reclaim);
+
+  const typeOptions = [["all", "Todos os tipos"], ["images", "Imagens"], ["vector", "Vetor"],
+    ["photoshop", "Photoshop"], ["illustrator", "Illustrator"], ["pdf", "PDF"], ["video", "Vídeo"],
+    ["code", "Código"], ["fonts", "Fontes"], ["archives", "Compactados"], ["other", "Outros"]];
+  const areaOptions = [["all", "Todas as áreas"], ["01_Projects", "01_Projects"], ["02_Areas", "02_Areas"],
+    ["03_Resources", "03_Resources"], ["04_Archive", "04_Archive"]];
+
+  card.innerHTML = `<h2>Duplicatas exatas, decidindo vendo</h2>
+    <p><b>${all.length}</b> grupos · <b>${extra}</b> cópias extras · <b>${fmtBytes(reclaim)}</b> recuperáveis ·
+    <b>${resolved}</b> resolvidos · <b>${skipped}</b> pulados</p>
+    <p class="note">Você escolhe qual cópia fica e as outras entram na fila de limpeza. <b>Este site não apaga nada do Drive</b>,
+    porque o acesso aqui é somente leitura. A fila é aprovada com o Jake e executada depois com conferência visual em lote,
+    sempre pra lixeira do Drive, reversível, nunca exclusão permanente. Ampliar a permissão do Google pra apagar direto daqui é uma decisão separada.</p>
+
+    <div class="queue-box">
+      <h3>Fila de limpeza: ${queue.length} arquivos · ${fmtBytes(queueBytes)} marcados</h3>
+      <p class="note">${queue.length
+        ? "Exporte ou copie o resumo e mande pro Jake aprovar e executar a lixeira com conferência visual em lote."
+        : "Nada marcado ainda. Escolha a cópia que fica num grupo abaixo e as outras entram aqui."}</p>
+      <div class="dup-actions">
+        <button type="button" id="dup-export-json" ${queue.length ? "" : "disabled"}>Exportar fila JSON</button>
+        <button type="button" id="dup-export-csv" class="ghost" ${queue.length ? "" : "disabled"}>Exportar fila CSV</button>
+        <button type="button" id="dup-copy-summary" class="ghost" ${queue.length ? "" : "disabled"}>Copiar resumo pro Jake</button>
+      </div>
+      <p class="note" id="dup-copy-status" style="margin-top:8px;"></p>
+    </div>
+
+    <div class="toolbar">
+      <input id="dup-q" type="search" placeholder="Buscar por nome ou caminho" value="${esc(f.q)}">
+      <select id="dup-state" aria-label="Estado">
+        <option value="pending" ${f.state === "pending" ? "selected" : ""}>Pendentes</option>
+        <option value="all" ${f.state === "all" ? "selected" : ""}>Todos</option>
+        <option value="decided" ${f.state === "decided" ? "selected" : ""}>Resolvidos</option>
+        <option value="skipped" ${f.state === "skipped" ? "selected" : ""}>Pulados</option>
+      </select>
+      <select id="dup-area" aria-label="Área">${areaOptions.map(([v, l]) =>
+        `<option value="${v}" ${f.area === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="dup-type" aria-label="Tipo">${typeOptions.map(([v, l]) =>
+        `<option value="${v}" ${f.type === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="dup-sort" aria-label="Ordenar">
+        <option value="reclaim" ${f.sort === "reclaim" ? "selected" : ""}>Ordenar: recuperável</option>
+        <option value="copies" ${f.sort === "copies" ? "selected" : ""}>Ordenar: mais cópias</option>
+        <option value="size" ${f.sort === "size" ? "selected" : ""}>Ordenar: tamanho</option>
+        <option value="name" ${f.sort === "name" ? "selected" : ""}>Ordenar: nome</option>
+      </select>
+    </div>
+    <p class="note">${list.length} grupos neste filtro. Mostrando ${Math.min(dupVisible, list.length)}.</p>
+    <div id="dup-list">${list.slice(0, dupVisible).map((g) => dupGroupHtml(g)).join("") ||
+      '<p class="note">Nenhum grupo neste filtro. Afrouxe a busca ou mude o estado.</p>'}</div>
+    ${list.length > dupVisible ? '<div class="row" style="justify-content:center;"><button type="button" id="dup-more" class="ghost">Mostrar mais grupos</button></div>' : ""}`;
+
+  const wire = (id, key, isSearch) => {
+    const el = $(id); if (!el) return;
+    el.addEventListener(isSearch ? "input" : "change", () => {
+      dupFilters[key] = isSearch ? el.value.trim().toLowerCase() : el.value;
+      dupVisible = 30; renderDuplicates();
+      if (isSearch) { const n = $("dup-q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+    });
+  };
+  wire("dup-q", "q", true); wire("dup-state", "state"); wire("dup-area", "area");
+  wire("dup-type", "type"); wire("dup-sort", "sort");
+  const more = $("dup-more"); if (more) more.onclick = () => { dupVisible += 30; renderDuplicates(); };
+
+  const rows = queue.map((i) => ({
+    md5: i.md5,
+    manter_drive_id: i.keep.provider_file_id, manter_caminho: assetPath(i.keep),
+    limpar_drive_id: i.remove.provider_file_id, limpar_nome: i.remove.filename,
+    limpar_caminho: assetPath(i.remove), tamanho_bytes: i.remove.size_bytes || i.remove.size || 0
+  }));
+  const ej = $("dup-export-json"); if (ej) ej.onclick = () =>
+    downloadFile("bruma-fila-limpeza.json", JSON.stringify(rows, null, 2), "application/json");
+  const ec = $("dup-export-csv"); if (ec) ec.onclick = () => {
+    const head = "md5,manter_drive_id,manter_caminho,limpar_drive_id,limpar_nome,limpar_caminho,tamanho_bytes";
+    const cell = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+    downloadFile("bruma-fila-limpeza.csv",
+      head + "\n" + rows.map((r) => Object.values(r).map(cell).join(",")).join("\n"), "text/csv");
+  };
+  const cs = $("dup-copy-summary"); if (cs) cs.onclick = async () => {
+    const text = "Jake, aprovei a fila de limpeza de duplicatas do Bruma: " + queue.length +
+      " arquivos, " + fmtBytes(queueBytes) + " marcados, de " + resolved + " grupos resolvidos. " +
+      "Executa a lixeira com conferência visual em lote, só lixeira reversível. A lista completa está exportada do Bruma.";
+    try { await navigator.clipboard.writeText(text); $("dup-copy-status").textContent = "Resumo copiado. Cola no chat com o Jake."; }
+    catch (err) { $("dup-copy-status").textContent = text; }
+  };
+
+  card.querySelectorAll("[data-dup]").forEach((btn) => {
+    btn.onclick = () => {
+      const g = all.find((x) => x.md5 === btn.dataset.md5);
+      if (!g) return;
+      const act = btn.dataset.dup;
+      if (act === "keep") saveDupDecision(g, btn.dataset.id, "decided");
+      if (act === "skip") saveDupDecision(g, null, "skipped");
+      if (act === "undo") saveDupDecision(g, null, "none");
+      if (act === "open") {
+        const a = g.copies.find((x) => String(x.id) === btn.dataset.id);
+        if (a) openModal(a);
+      }
+    };
+  });
+}
+function dupGroupHtml(g) {
+  const d = dupDecision(g);
+  const suggested = suggestedKeep(g);
+  const keepId = d && d.status === "decided" ? String(d.keep_asset_id) : String(suggested.id);
+  const hero = g.copies.find((a) => String(a.id) === keepId) || suggested;
+  const stateTag = !d ? '<span class="dup-tag">Pendente</span>'
+    : d.status === "decided" ? '<span class="dup-tag keep">Resolvido, outras na fila</span>'
+    : '<span class="dup-tag">Pulado</span>';
+  const copies = g.copies.map((a) => {
+    const isKeep = String(a.id) === keepId;
+    const marked = d && d.status === "decided" && !isKeep;
+    const driveLink = a.provider_file_id
+      ? "https://drive.google.com/file/d/" + encodeURIComponent(a.provider_file_id) + "/view" : "#";
+    return `<div class="dup-copy ${d && d.status === "decided" ? (isKeep ? "keep" : "marked") : ""}">
+      <div class="thumb" data-dup="open" data-md5="${esc(g.md5)}" data-id="${esc(a.id)}" role="button" tabindex="0" title="Ampliar">
+        <span class="fallback">${esc((assetExt(a) || "arquivo").toUpperCase())}<br>${esc(a.filename || "")}</span>
+        <img loading="lazy" alt="" src="${esc(thumbUrl(a))}" onerror="this.remove()">
+      </div>
+      ${isKeep && String(suggested.id) === String(a.id) && !d ? '<span class="dup-tag keep">Sugerida pra ficar</span>' : ""}
+      ${d && d.status === "decided" ? (isKeep
+        ? '<span class="dup-tag keep">Fica</span>' : '<span class="dup-tag marked">Marcada pra limpeza</span>') : ""}
+      <div class="where">${esc(assetArea(a))} · ${esc(assetCollection(a))}</div>
+      <div class="path" title="${esc(assetPath(a))}">${esc(shortPath(a))}</div>
+      <div class="meta">${fmtBytes(a.size_bytes ?? a.size)} · ${fmtDate(a)}${a.width ? " · " + a.width + "×" + a.height : ""}</div>
+      <div class="dup-actions" style="margin-top:0;">
+        <button type="button" class="small" data-dup="keep" data-md5="${esc(g.md5)}" data-id="${esc(a.id)}">
+          ${d && d.status === "decided" && isKeep ? "Esta fica ✓" : "Manter esta, marcar as outras"}</button>
+        <button type="button" class="ghost small" data-dup="open" data-md5="${esc(g.md5)}" data-id="${esc(a.id)}">Ampliar</button>
+        <a class="note" href="${esc(driveLink)}" target="_blank" rel="noopener">Abrir no Drive</a>
+      </div>
+    </div>`;
+  }).join("");
+  return `<article class="dup-group">
+    <div class="dup-head">
+      <div class="dup-hero" data-dup="open" data-md5="${esc(g.md5)}" data-id="${esc(hero.id)}" role="button" tabindex="0" title="Ampliar">
+        <span class="fallback">${esc((assetExt(hero) || "arquivo").toUpperCase())}<br>${esc(hero.filename || "")}</span>
+        <img loading="lazy" alt="" src="${esc(thumbUrl(hero, true))}" onerror="this.remove()">
+      </div>
+      <div>
+        ${stateTag}
+        <h3 style="font-size:17px; word-break:break-word;">${esc(hero.filename || "sem nome")}</h3>
+        <p class="note" style="margin:0;">${g.copies.length} cópias idênticas · ${fmtBytes(g.size)} cada ·
+        <b>${fmtBytes(g.reclaim)} recuperáveis</b> mantendo uma. Sugerida pra ficar: a de área viva fora de 04_Archive.</p>
+        <div class="dup-actions">
+          ${d ? `<button type="button" class="ghost" data-dup="undo" data-md5="${esc(g.md5)}">Desfazer decisão</button>`
+              : `<button type="button" class="ghost" data-dup="skip" data-md5="${esc(g.md5)}">Pular este grupo</button>`}
+        </div>
+      </div>
+    </div>
+    <div class="dup-copies">${copies}</div>
+  </article>`;
 }
 
 function renderHealth() {

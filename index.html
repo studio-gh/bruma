@@ -131,9 +131,19 @@
       <div class="card">
         <div class="toolbar">
           <input id="f-search" type="search" placeholder="Buscar por nome ou caminho">
-          <select id="f-type" aria-label="Tipo de arquivo">
+          <select id="f-type" aria-label="Tipo de arquivo" title="Um arquivo pode aparecer em mais de um grupo: ai e eps contam em Vetor e em Illustrator.">
             <option value="images" selected>Imagens</option>
             <option value="all">Todos os arquivos</option>
+            <option value="vector">Vetor</option>
+            <option value="photoshop">Photoshop</option>
+            <option value="illustrator">Illustrator</option>
+            <option value="figma">Figma</option>
+            <option value="pdf">PDF</option>
+            <option value="video">Vídeo</option>
+            <option value="code">Código</option>
+            <option value="fonts">Fontes</option>
+            <option value="archives">Compactados</option>
+            <option value="other">Outros</option>
           </select>
           <select id="f-area" aria-label="Área">
             <option value="live" selected>Áreas vivas</option>
@@ -357,9 +367,50 @@ function thumbUrl(a, large) {
   return a.thumbnail_url || "";
 }
 const LIVE_AREAS = ["01_Projects", "02_Areas", "03_Resources"];
-function isImageAsset(a) {
-  if (a.mime_type) return a.mime_type.startsWith("image/");
-  return /\.(jpe?g|png|gif|webp|svg|avif|heic|tiff?|bmp)$/i.test(a.filename || "");
+function assetExt(a) {
+  const m = (a.filename || assetPath(a)).toLowerCase().match(/\.([a-z0-9]+)$/);
+  return m ? m[1] : "";
+}
+const TYPE_GROUPS = {
+  images: ["png", "jpg", "jpeg", "webp", "gif", "avif", "tif", "tiff", "bmp", "heic"],
+  vector: ["svg", "eps", "ai"],
+  photoshop: ["psd", "psb"],
+  illustrator: ["ai", "eps"],
+  figma: ["fig"],
+  pdf: ["pdf"],
+  video: ["mp4", "mov", "webm"],
+  code: ["scss", "css", "js", "ts", "html", "php", "json"],
+  fonts: ["otf", "ttf", "woff", "woff2"],
+  archives: ["zip", "rar"]
+};
+function assetInType(a, type) {
+  if (type === "all") return true;
+  const ext = assetExt(a);
+  if (type === "images") {
+    if (TYPE_GROUPS.images.includes(ext)) return true;
+    return !ext && (a.mime_type || "").startsWith("image/") && a.mime_type !== "image/svg+xml";
+  }
+  if (type === "video" && (a.mime_type || "").startsWith("video/")) return true;
+  if (type === "pdf" && a.mime_type === "application/pdf") return true;
+  if (type === "other") {
+    return !Object.values(TYPE_GROUPS).some((exts) => exts.includes(ext))
+      && !(a.mime_type || "").startsWith("video/") && !(a.mime_type || "").startsWith("image/")
+      && a.mime_type !== "application/pdf";
+  }
+  return (TYPE_GROUPS[type] || []).includes(ext);
+}
+function isImageAsset(a) { return assetInType(a, "images"); }
+function buildTypeFilter() {
+  const sel = $("f-type");
+  const labels = { images: "Imagens", all: "Todos os arquivos", vector: "Vetor", photoshop: "Photoshop",
+    illustrator: "Illustrator", figma: "Figma", pdf: "PDF", video: "Vídeo", code: "Código",
+    fonts: "Fontes", archives: "Compactados", other: "Outros" };
+  const current = sel.value || "images";
+  sel.innerHTML = Object.entries(labels).map(([value, label]) => {
+    const n = assets.filter((a) => assetInType(a, value)).length;
+    return `<option value="${value}">${label} (${n})</option>`;
+  }).join("");
+  sel.value = current;
 }
 function decisionOf(a) { return decisions.get(a.id) || { rating: 0, favorite: false, status: "none" }; }
 
@@ -383,6 +434,7 @@ async function loadCatalog() {
     if (!decisions.has(assetId) && assets.some((a) => String(a.id) === assetId)) decisions.set(assetId, d);
   }
   buildCollectionFilter();
+  buildTypeFilter();
   renderAll();
   if (assets.length > 0) clearBanner();
   if (assets.length === 0) {
@@ -417,7 +469,7 @@ function applyFilters() {
   const sort = $("f-sort").value;
   let list = assets.filter((a) => {
     const d = decisionOf(a);
-    if (type === "images" && !isImageAsset(a)) return false;
+    if (!assetInType(a, type)) return false;
     if (area === "live" && !LIVE_AREAS.includes(assetArea(a))) return false;
     if (area !== "live" && area !== "all" && assetArea(a) !== area) return false;
     if (col && assetCollection(a) !== col) return false;

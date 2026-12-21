@@ -76,7 +76,7 @@ test("schema migration is idempotent and additive", () => {
 test("worker health route checks D1 and returns a build marker", () => {
   assert.match(worker, /SELECT 1 AS ok/);
   assert.match(worker, /database: "connected"/);
-  assert.match(worker, /build: "bruma-grupos-/);
+  assert.match(worker, /build: "bruma-(grupos|links)-/);
 });
 
 test("frontend handles Google OAuth cancellation and provider errors", () => {
@@ -109,7 +109,7 @@ test("virtual groups live in D1, never in Drive", () => {
   assert.ok(worker.includes("groups\\/([^/]+)\\/order"));
   assert.ok(worker.includes("groups\\/([^/]+)\\/items"));
   assert.match(worker, /already belong to another group/);
-  assert.match(worker, /version: "d1-v3"/);
+  assert.match(worker, /version: "d1-v[34]"/);
 });
 
 test("frontend groups as a version stack with side panel", () => {
@@ -118,5 +118,40 @@ test("frontend groups as a version stack with side panel", () => {
   assert.match(frontend, /Desfazer grupo/);
   assert.match(frontend, /f-groups/);
   assert.match(frontend, /\/api\/groups/);
+  assert.doesNotMatch(frontend, /—/);
+});
+
+const sharesMigration = readFileSync(
+  new URL("../migrations/0004_shares.sql", import.meta.url), "utf8");
+
+test("approval links are snapshots with hashed tokens", () => {
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS shares/);
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS share_items/);
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS share_feedback/);
+  assert.match(sharesMigration, /token_hash TEXT NOT NULL UNIQUE/);
+  assert.doesNotMatch(sharesMigration, /DROP TABLE|DELETE FROM/i);
+  assert.match(worker, /digest\(publicToken\)/);
+  assert.match(worker, /source_type must be selection, group or collection/);
+  assert.match(worker, /version: "d1-v4"/);
+  assert.match(worker, /build: "bruma-links-/);
+});
+
+test("public share endpoints expose only shared items", () => {
+  assert.ok(worker.includes("public\\/shares\\/([^/]+)\\/feedback"));
+  assert.match(worker, /Este link foi revogado/);
+  assert.match(worker, /Este link expirou/);
+  assert.match(worker, /Item is not part of this link/);
+  const publicQuery = worker.match(/FROM share_items si JOIN assets a[\s\S]*?LIMIT \?/)[0];
+  assert.doesNotMatch(publicQuery, /a\.path|md5/);
+});
+
+test("frontend creates links and renders the public approval page", () => {
+  assert.match(frontend, /Gerar link de aprovação/);
+  assert.match(frontend, /Gerar link da coleção/);
+  assert.match(frontend, /Gerar link do grupo/);
+  assert.match(frontend, /\/api\/public\/shares\//);
+  assert.match(frontend, /public-progress/);
+  assert.match(frontend, /Revogar link/);
+  assert.match(frontend, /foto do momento/);
   assert.doesNotMatch(frontend, /—/);
 });

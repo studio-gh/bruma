@@ -1,40 +1,83 @@
 # Bruma
 
-Ferramenta pessoal do Gui (Studio GH) para ver e avaliar os arquivos do
-Google Drive numa galeria achatada: todas as imagens das pastas e
-subpastas numa visão única, com estrelas, favoritas, aprovar e rejeitar,
-triagem rápida, duplicatas e Saúde do Drive.
+Ferramenta pessoal do Gui (Studio GH): todas as imagens de uma pasta do
+Google Drive e das subpastas numa galeria achatada única, com estrelas,
+favoritos, aprovação, triagem rápida, duplicatas exatas e Saúde do Drive.
+Os arquivos nunca mudam de lugar. O Drive é somente leitura nesta versão:
+mandar pra lixeira e agrupar com atalhos continuam na versão do Muse.
 
-Não é produto e não está à venda. O link é público, mas o acesso é só
-com login Google, e o catálogo fica atrás das policies de RLS do
-Supabase. Nenhum dado do Drive está embutido nesta página.
+## Arquitetura
 
-## Como funciona
+- Frontend: GitHub Pages em https://studio-gh.github.io/bruma/
+  (`index.html`, arquivo único, sem dados do Drive embutidos)
+- API: Cloudflare Worker `bruma-api` em
+  https://bruma-api.studio-gh.workers.dev (`worker/index.js`)
+- Banco: Cloudflare D1 `bruma-db` (binding `DB`)
+- Login e Drive: Google OAuth 2.0 direto no Worker, escopo
+  `openid email profile drive.readonly`, `access_type=offline`.
+  Tokens do Google ficam criptografados no D1 (AES-GCM) e o Worker renova
+  o acesso sozinho com o refresh token. Sessão própria com token Bearer.
+- Custo: planos gratuitos do GitHub Pages e do Cloudflare. Sem pausa por
+  inatividade.
 
-- `index.html` único no GitHub Pages, identidade azul e branco de nuvem,
-  vidro fosco, Fraunces e DM Sans.
-- Login Google via Supabase Auth, escopo `drive.readonly`. Esta versão
-  não move nem apaga nada no Drive.
-- A sincronização varre a pasta `01_Studio GH` e as subpastas e salva
-  metadados na tabela `assets`. As avaliações vivem em `annotations`.
-- O app do Google está em modo Testing: só contas cadastradas como
-  testadoras entram.
-- A autorização do Google dura cerca de 1 hora. Se a sincronização parar,
-  saia, entre de novo e rode outra vez.
+## Rotas do Worker
 
-## Passo único no Supabase
+- `GET /health` (público, confere o D1)
+- `GET /auth/google`, `GET /auth/google/callback`
+- `POST /auth/exchange`, `GET /auth/me`, `POST /auth/logout`
+- `GET /api/galleries`, `GET /api/galleries/:id/assets`,
+  `DELETE /api/galleries/:id`
+- `GET /api/assets?limit=&offset=` (catálogo do usuário com as avaliações)
+- `GET /api/annotations`, `PUT /api/annotations/:assetId`
+  (`rating` 0 a 5, `favorite`, `status` none/approved/rejected)
+- `POST /api/sync` (`{folder_id}` na primeira chamada, depois
+  `{folder_id, queue}` até `done: true`). Varre em lotes de pastas pra
+  respeitar o limite de subrequests do Worker, salva todos os arquivos
+  (não só imagens) com caminho, tamanho, md5 e data de modificação.
 
-Antes da primeira sincronização completa, rode uma vez o arquivo
-`supabase/bruma-web.sql` no SQL Editor do Supabase. Ele só adiciona
-colunas de caminho, tamanho e impressão de conteúdo, mais os campos de
-avaliação. Sem ele a galeria abre, mas duplicatas e Saúde do Drive ficam
-incompletas e as avaliações ficam guardadas só no navegador, com aviso
-na tela.
+## Banco
 
-## Fase 2, ainda não aqui
+Tabelas existentes: `users`, `workspaces`, `oauth_states`, `auth_codes`,
+`sessions`, `cloud_connections`, `galleries`, `assets`.
 
-- Mandar pra lixeira e agrupar com atalhos no Drive. Exige ampliar o
-  escopo OAuth de leitura para escrita, decisão separada. Por enquanto
-  isso continua na versão do Muse.
-- Semelhança visual.
-- Renovação automática do token do Google via Edge Function.
+A migração `migrations/0002_annotations_assets.sql` é idempotente e
+aditiva: cria `annotations` (avaliação por usuário e arquivo) e os índices,
+e o Worker adiciona as colunas `path`, `size_bytes`, `md5_checksum` e
+`modified_at` em `assets` na primeira requisição, conferindo antes via
+PRAGMA. Nada é apagado. Rodar o SQL na mão no D1 também funciona.
+
+## Variáveis do Worker
+
+Texto (já no `wrangler.jsonc`):
+
+- `APP_ORIGIN=https://studio-gh.github.io`
+- `APP_URL=https://studio-gh.github.io/bruma/`
+- `WORKER_URL=https://bruma-api.studio-gh.workers.dev`
+
+Secrets (só no painel do Cloudflare, nunca no repositório):
+
+- `GOOGLE_CLIENT_ID` (termina em `.apps.googleusercontent.com`)
+- `GOOGLE_CLIENT_SECRET`
+- `TOKEN_ENCRYPTION_KEY`
+
+## Google OAuth
+
+- Origem JavaScript autorizada: `https://studio-gh.github.io`
+- URI de redirecionamento autorizada:
+  `https://bruma-api.studio-gh.workers.dev/auth/google/callback`
+- API do Google Drive ativada no projeto.
+- App em modo de teste: só contas cadastradas como testadoras entram.
+
+## Publicação
+
+1. Merge desta PR publica o frontend no GitHub Pages.
+2. O Worker é publicado à parte: `wrangler deploy` com login na conta, ou
+   colando `worker/index.js` no editor do painel do Cloudflare.
+   Publicar o Worker novo não apaga variáveis, secrets nem o D1.
+3. Conferir `GET /health` respondendo `version: "d1-v2"`.
+4. Abrir o site, entrar com o Google e sincronizar a pasta
+   `01_Studio GH` (`1TUPpPJkNPq4yA69L4vRMuXu5P5slNYkk`).
+
+## Testes
+
+`npm test` roda os testes de contrato entre frontend e Worker.

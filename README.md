@@ -4,7 +4,8 @@ Ferramenta pessoal do Gui (Studio GH): todas as imagens de uma pasta do
 Google Drive e das subpastas numa galeria achatada única, com estrelas,
 favoritos, aprovação, triagem rápida, duplicatas exatas e Saúde do Drive.
 Os arquivos nunca mudam de lugar. O Drive é somente leitura nesta versão:
-mandar pra lixeira e agrupar com atalhos continuam na versão do Muse.
+mandar pra lixeira continua na versão do Muse. Os grupos são virtuais,
+guardados no D1: pilha de versões da mesma obra, sem tocar no Drive.
 
 ## Arquitetura
 
@@ -30,6 +31,11 @@ mandar pra lixeira e agrupar com atalhos continuam na versão do Muse.
 - `GET /api/assets?limit=&offset=` (catálogo do usuário com as avaliações)
 - `GET /api/annotations`, `PUT /api/annotations/:assetId`
   (`rating` 0 a 5, `favorite`, `status` none/approved/rejected)
+- `GET /api/groups`, `POST /api/groups` (`{name, description, asset_ids}`),
+  `PUT /api/groups/:id` (nome, descrição, capa), `DELETE /api/groups/:id`
+  (desfaz o grupo, não apaga arquivos), `POST /api/groups/:id/items`,
+  `DELETE /api/groups/:id/items/:assetId`, `PUT /api/groups/:id/order`.
+  Um arquivo pertence a no máximo um grupo.
 - `POST /api/sync` (`{folder_id}` na primeira chamada, depois
   `{folder_id, queue}` até `done: true`). Varre em lotes de pastas pra
   respeitar o limite de subrequests do Worker, salva todos os arquivos
@@ -45,6 +51,10 @@ aditiva: cria `annotations` (avaliação por usuário e arquivo) e os índices,
 e o Worker adiciona as colunas `path`, `size_bytes`, `md5_checksum` e
 `modified_at` em `assets` na primeira requisição, conferindo antes via
 PRAGMA. Nada é apagado. Rodar o SQL na mão no D1 também funciona.
+
+A migração `migrations/0003_groups.sql` cria `groups` e `group_items`
+(ordem dos itens, capa, nome e descrição), também idempotente e aplicada
+pelo Worker na primeira requisição. Health responde `version: "d1-v3"`.
 
 ## Variáveis do Worker
 

@@ -89,6 +89,39 @@
   @media (max-width:560px){ .triage-actions{grid-template-columns:1fr 1fr;} }
   .triage-actions button{padding:16px 0; font-size:15px;}
   a{color:var(--blue-deep);}
+  .asset.selected{outline:3px solid var(--blue-deep); outline-offset:-3px;}
+  .select-toggle{position:absolute; top:8px; right:8px; z-index:3; min-width:44px; min-height:44px; padding:8px 10px; font-size:12px;
+    background:rgba(255,255,255,.88); color:var(--ink-soft); border:1px solid var(--line);}
+  .select-toggle.on{background:var(--blue-deep); color:#fff;}
+  .badge.group{left:auto; right:60px; background:var(--blue-deep);}
+  .selection-bar{position:sticky; top:10px; z-index:20; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+    background:rgba(247,251,254,.95); border:1px solid var(--line); border-radius:14px; padding:10px 12px; margin-bottom:14px;
+    box-shadow:0 12px 28px -18px rgba(0,40,80,.45);}
+  .selection-bar input{flex:1 1 180px;}
+  .selection-bar button{min-height:44px;}
+  .modal.wide{max-width:1120px;}
+  .modal-layout{display:grid; grid-template-columns:minmax(0,1fr) 350px; gap:20px; align-items:start;}
+  @media (max-width:860px){ .modal-layout{grid-template-columns:minmax(0,1fr);} }
+  .group-panel{background:rgba(255,255,255,.72); border:1px solid var(--line); border-radius:16px; padding:14px; min-width:0;}
+  .group-panel h3{font-family:'Fraunces',serif; font-size:18px;}
+  .group-panel input,.group-panel textarea{width:100%; margin-bottom:8px;}
+  .group-panel textarea{border:1px solid var(--line); background:#fff; border-radius:10px; padding:9px 12px; font:inherit; font-size:14px; resize:vertical;}
+  .group-item{display:flex; gap:10px; align-items:center; width:100%; text-align:left; background:#fff; color:var(--ink);
+    border:1px solid var(--line); border-radius:12px; padding:8px; margin-bottom:8px; font-weight:400;}
+  .group-item.active{border-color:var(--blue-deep); background:#EAF3FA;}
+  .group-item img{width:52px; height:52px; object-fit:cover; border-radius:8px; flex:0 0 auto; background:#EAF3FA;}
+  .group-item .meta{min-width:0; flex:1;}
+  .group-item .name{font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .group-item .sub{font-size:11px; color:var(--ink-soft);}
+  .group-item .tools{display:flex; flex-direction:column; gap:2px;}
+  .group-item .tools button{min-width:36px; min-height:30px; padding:2px 6px; font-size:12px; background:var(--glass-soft); color:var(--ink-soft); border:1px solid var(--line);}
+  .compare-grid{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px;}
+  @media (max-width:560px){ .compare-grid{grid-template-columns:minmax(0,1fr);} }
+  .compare-grid figure{margin:0; min-width:0;}
+  .compare-grid img{width:100%; max-height:44vh; object-fit:contain; background:#EAF3FA; border-radius:12px;}
+  .compare-grid figcaption{font-size:12px; color:var(--ink-soft); word-break:break-word;}
+  .add-results button{display:block; width:100%; text-align:left; margin-bottom:6px; min-height:44px;
+    background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:400; font-size:13px;}
   .footer{font-size:12px; color:var(--ink-soft); margin-top:26px;}
 </style>
 </head>
@@ -124,7 +157,7 @@
         <button data-tab="saude" type="button">Saúde do Drive</button>
         <button data-tab="sync" type="button">Sincronização</button>
       </div>
-      <p class="note" style="margin:0;">Nesta versão o Drive é somente leitura. Mandar pra lixeira e agrupar com atalhos continuam na versão do Muse por enquanto.</p>
+      <p class="note" style="margin:0;">Nesta versão o Drive é somente leitura. Os grupos são virtuais, guardados no Bruma: selecione imagens e agrupe como versões da mesma obra, sem mover nada no Drive. Mandar pra lixeira continua na versão do Muse por enquanto.</p>
     </div>
 
     <section id="tab-galeria">
@@ -168,6 +201,12 @@
             <option value="4">4 estrelas ou mais</option>
             <option value="5">Só 5 estrelas</option>
           </select>
+          <select id="f-groups" aria-label="Grupos">
+            <option value="collapse" selected>Grupos como um card</option>
+            <option value="only">Só grupos</option>
+            <option value="ungrouped">Sem grupo</option>
+            <option value="expand">Mostrar itens do grupo</option>
+          </select>
           <select id="f-sort">
             <option value="recent" selected>Ordenar: mais recentes</option>
             <option value="name">Ordenar: nome</option>
@@ -177,6 +216,12 @@
         </div>
         <label class="note"><input type="checkbox" id="f-dedupe" checked> Esconder cópias idênticas</label>
         <div class="counters" id="counters" style="margin-top:10px;"></div>
+        <div id="selection-bar" class="selection-bar hidden">
+          <b id="selection-count"></b>
+          <input id="group-name" type="text" placeholder="Nome do grupo, opcional" maxlength="160">
+          <button type="button" id="group-create">Agrupar selecionadas</button>
+          <button type="button" id="selection-clear" class="ghost">Limpar seleção</button>
+        </div>
         <div id="gallery-empty" class="hidden">
           <h3 id="gallery-empty-title">Nada por aqui ainda</h3>
           <p id="gallery-empty-text">Seu catálogo está vazio ou o filtro não encontrou nada. Se é a primeira vez, sincronize a pasta <b>01_Studio GH</b> na aba Sincronização.</p>
@@ -270,6 +315,10 @@ let annotationsWritable = true;
 let visibleCount = 120;
 let filtered = [];
 let galleryDefaultsApplied = false;
+let groups = [];            // grupos virtuais vindos de /api/groups
+let groupByAsset = new Map(); // asset_id -> group
+let selected = new Set();   // asset_ids selecionados pra agrupar
+let compareAssetId = null;
 
 function handleOAuthError() {
   const params = new URLSearchParams(location.search);
@@ -433,6 +482,7 @@ async function loadCatalog() {
   for (const [assetId, d] of Object.entries(local)) {
     if (!decisions.has(assetId) && assets.some((a) => String(a.id) === assetId)) decisions.set(assetId, d);
   }
+  await loadGroups();
   buildCollectionFilter();
   buildTypeFilter();
   renderAll();
@@ -443,6 +493,24 @@ async function loadCatalog() {
   }
 }
 
+async function loadGroups() {
+  try {
+    const data = await api("/api/groups");
+    groups = data.groups || [];
+  } catch (err) {
+    groups = [];
+    banner("Não consegui carregar seus grupos (" + err.message + "). A galeria segue sem eles.", "error");
+  }
+  groupByAsset = new Map();
+  for (const g of groups) for (const item of g.items || []) groupByAsset.set(String(item.asset_id), g);
+}
+function groupAssets(g) {
+  return (g.items || []).map((item) => assets.find((a) => String(a.id) === String(item.asset_id))).filter(Boolean);
+}
+function groupCover(g) {
+  const items = groupAssets(g);
+  return items.find((a) => String(a.id) === String(g.cover_asset_id)) || items[items.length - 1] || null;
+}
 function buildCollectionFilter() {
   const counts = new Map();
   for (const a of assets) counts.set(assetCollection(a), (counts.get(assetCollection(a)) || 0) + 1);
@@ -513,9 +581,11 @@ function cardHtml(a) {
   const d = decisionOf(a);
   const badge = d.status === "approved" ? '<span class="badge approved">Aprovada</span>'
     : d.status === "rejected" ? '<span class="badge rejected">Rejeitada</span>' : "";
-  return `<article class="asset" data-id="${esc(a.id)}">
+  const isSel = selected.has(String(a.id));
+  return `<article class="asset ${isSel ? "selected" : ""}" data-id="${esc(a.id)}">
     <div class="thumb" data-act="open">${badge}<span class="fallback">${esc(a.filename || "sem nome")}</span>
       <img loading="lazy" alt="" src="${esc(thumbUrl(a))}" onerror="this.remove()"></div>
+    <button type="button" class="select-toggle ${isSel ? "on" : ""}" data-act="select" aria-pressed="${isSel}" title="Selecionar pra agrupar">${isSel ? "✓" : "+"}</button>
     <div class="asset-body">
       <div class="asset-name" title="${esc(a.filename || "")}">${esc(a.filename || "sem nome")}</div>
       <div class="asset-path" title="${esc(assetPath(a))}">${esc(assetCollection(a))}</div>
@@ -528,6 +598,45 @@ function cardHtml(a) {
     </div>
   </article>`;
 }
+function groupCardHtml(g) {
+  const cover = groupCover(g);
+  if (!cover) return "";
+  const items = groupAssets(g);
+  const title = g.name || cover.filename || "Grupo sem nome";
+  return `<article class="asset" data-group="${esc(g.id)}" data-id="${esc(cover.id)}">
+    <div class="thumb" data-act="open-group"><span class="badge group">Grupo · ${items.length}</span>
+      <span class="fallback">${esc(title)}</span>
+      <img loading="lazy" alt="" src="${esc(thumbUrl(cover))}" onerror="this.remove()"></div>
+    <div class="asset-body">
+      <div class="asset-name" title="${esc(title)}">${esc(title)}</div>
+      <div class="asset-path">${items.length} versões da mesma obra</div>
+      <div class="actions"><button type="button" data-act="open-group">Abrir grupo</button></div>
+    </div>
+  </article>`;
+}
+function displayItems() {
+  const mode = $("f-groups").value;
+  const out = [];
+  const seenGroups = new Set();
+  for (const a of filtered) {
+    const g = groupByAsset.get(String(a.id));
+    if (mode === "only" && !g) continue;
+    if (mode === "ungrouped" && g) continue;
+    if (g && mode !== "expand") {
+      if (seenGroups.has(g.id)) continue;
+      seenGroups.add(g.id);
+      out.push({ group: g });
+    } else out.push({ asset: a });
+  }
+  return out;
+}
+function renderSelectionBar() {
+  const bar = $("selection-bar");
+  bar.classList.toggle("hidden", selected.size === 0);
+  $("selection-count").textContent = selected.size + (selected.size === 1 ? " selecionada" : " selecionadas");
+  $("group-create").disabled = selected.size < 2;
+  $("group-create").textContent = selected.size < 2 ? "Selecione ao menos 2" : "Agrupar selecionadas";
+}
 
 function renderGallery() {
   applyFilters();
@@ -536,7 +645,8 @@ function renderGallery() {
   const rated = assets.filter((a) => decisionOf(a).rating > 0).length;
   $("counters").innerHTML =
     `<span><b>${filtered.length}</b> visíveis</span><span><b>${assets.length}</b> no catálogo</span>` +
-    `<span><b>${decided}</b> decididas</span><span><b>${favs}</b> favoritas</span><span><b>${rated}</b> com estrelas</span>`;
+    `<span><b>${decided}</b> decididas</span><span><b>${favs}</b> favoritas</span><span><b>${rated}</b> com estrelas</span>` +
+    `<span><b>${groups.length}</b> grupos</span>`;
   $("gallery-empty").classList.toggle("hidden", filtered.length > 0);
   if (filtered.length === 0) {
     $("gallery-empty-title").textContent = assets.length === 0 ? "Nada por aqui ainda" : "Nenhum arquivo neste filtro";
@@ -544,14 +654,17 @@ function renderGallery() {
       ? "Seu catálogo está vazio. Se é a primeira vez, sincronize a pasta <b>01_Studio GH</b> na aba Sincronização."
       : "O catálogo tem " + assets.length + " arquivos, mas nenhum bate com o filtro atual. Afrouxe tipo, área ou coleção pra enxergar mais.";
   }
-  $("grid").innerHTML = filtered.slice(0, visibleCount).map(cardHtml).join("");
-  $("more-btn").classList.toggle("hidden", filtered.length <= visibleCount);
+  const items = displayItems();
+  $("grid").innerHTML = items.slice(0, visibleCount)
+    .map((item) => item.group ? groupCardHtml(item.group) : cardHtml(item.asset)).join("");
+  $("more-btn").classList.toggle("hidden", items.length <= visibleCount);
+  renderSelectionBar();
 }
 $("f-collection").addEventListener("change", () => {
   if ($("f-collection").value) $("f-area").value = "all";
 });
 $("more-btn").addEventListener("click", () => { visibleCount += 120; renderGallery(); });
-for (const id of ["f-search", "f-type", "f-area", "f-collection", "f-status", "f-rating", "f-sort", "f-dedupe"]) {
+for (const id of ["f-search", "f-type", "f-area", "f-collection", "f-status", "f-rating", "f-sort", "f-dedupe", "f-groups"]) {
   $(id).addEventListener("input", () => { visibleCount = 120; renderGallery(); });
 }
 
@@ -582,6 +695,18 @@ $("grid").addEventListener("click", async (ev) => {
   if (!a) return;
   const act = btn.dataset.act;
   const d = decisionOf(a);
+  if (act === "open-group") {
+    const g = groups.find((x) => String(x.id) === card.dataset.group);
+    const cover = g ? groupCover(g) : a;
+    return openModal(cover || a);
+  }
+  if (act === "select") {
+    const key = String(a.id);
+    if (groupByAsset.has(key)) { banner("Este item já está num grupo. Abra o grupo pra mexer nele.", ""); return; }
+    selected.has(key) ? selected.delete(key) : selected.add(key);
+    renderGallery();
+    return;
+  }
   if (act === "open") return openModal(a);
   if (act === "star") { const v = Number(btn.dataset.v); await saveDecision(a, { rating: d.rating === v ? 0 : v }); }
   if (act === "fav") await saveDecision(a, { favorite: !d.favorite });
@@ -590,33 +715,181 @@ $("grid").addEventListener("click", async (ev) => {
   renderGallery();
 });
 
+$("selection-clear").addEventListener("click", () => { selected.clear(); renderGallery(); });
+$("group-create").addEventListener("click", async () => {
+  if (selected.size < 2) return;
+  const btn = $("group-create");
+  btn.disabled = true; btn.textContent = "Agrupando...";
+  try {
+    const data = await api("/api/groups", {
+      method: "POST",
+      body: JSON.stringify({ name: $("group-name").value.trim(), asset_ids: [...selected] })
+    });
+    selected.clear();
+    $("group-name").value = "";
+    await loadGroups();
+    renderGallery();
+    const g = groups.find((x) => String(x.id) === String(data.group.id));
+    if (g && groupCover(g)) openModal(groupCover(g));
+    banner("Grupo criado com " + (data.group.items || []).length + " itens. Nada mudou no Drive.", "ok");
+  } catch (err) {
+    banner("Não consegui criar o grupo: " + err.message, "error");
+  } finally { renderSelectionBar(); }
+});
+
 /* ---------- modal ---------- */
 let modalAsset = null;
+function groupPanelHtml(g, current) {
+  const items = groupAssets(g);
+  const pos = items.findIndex((a) => String(a.id) === String(current.id));
+  const rows = items.map((a, i) => ({ a, n: i + 1 })).reverse().map(({ a, n }) => `
+    <div class="group-item ${String(a.id) === String(current.id) ? "active" : ""}" data-group-item="${esc(a.id)}" role="button" tabindex="0">
+      <img alt="" loading="lazy" src="${esc(thumbUrl(a))}" onerror="this.remove()">
+      <div class="meta">
+        <div class="sub">${n}${String(g.cover_asset_id) === String(a.id) ? " · capa" : ""}</div>
+        <div class="name" title="${esc(a.filename || "")}">${esc(a.filename || "sem nome")}</div>
+        <div class="sub">${a.width ? a.width + "×" + a.height + " · " : ""}${fmtBytes(a.size_bytes ?? a.size)}</div>
+      </div>
+      <div class="tools">
+        <button type="button" data-g="up" data-id="${esc(a.id)}" title="Subir na ordem" aria-label="Subir na ordem">↑</button>
+        <button type="button" data-g="down" data-id="${esc(a.id)}" title="Descer na ordem" aria-label="Descer na ordem">↓</button>
+        <button type="button" data-g="cover" data-id="${esc(a.id)}" title="Definir como capa" aria-label="Definir como capa">★</button>
+        <button type="button" data-g="compare" data-id="${esc(a.id)}" title="Comparar com o item aberto" aria-label="Comparar">⇄</button>
+        <button type="button" data-g="remove" data-id="${esc(a.id)}" title="Tirar do grupo" aria-label="Tirar do grupo">×</button>
+      </div>
+    </div>`).join("");
+  return `<aside class="group-panel">
+    <div class="row" style="justify-content:space-between;">
+      <h3 style="margin:0;">Grupo de ${items.length} itens</h3>
+      <span class="note">${pos >= 0 ? (pos + 1) + "/" + items.length : ""}</span>
+    </div>
+    <label class="note">Nome do grupo</label>
+    <input id="group-edit-name" type="text" maxlength="160" value="${esc(g.name || "")}" placeholder="Nome do grupo">
+    <label class="note">Descrição</label>
+    <textarea id="group-edit-desc" rows="2" maxlength="2000" placeholder="Adicione uma descrição">${esc(g.description || "")}</textarea>
+    <div class="row">
+      <button type="button" class="small" id="group-save">Salvar nome e descrição</button>
+      <button type="button" class="ghost small" id="group-dissolve">Desfazer grupo</button>
+    </div>
+    <p class="note" style="margin-top:10px;">Desfazer o grupo não apaga arquivo nenhum, só separa os itens de novo.</p>
+    <label class="note">Adicionar item do catálogo</label>
+    <input id="group-add-search" type="search" placeholder="Buscar por nome ou caminho">
+    <div id="group-add-results" class="add-results"></div>
+    <div style="margin-top:12px;">${rows}</div>
+  </aside>`;
+}
+async function groupMutate(path, options, reopenAsset) {
+  try {
+    const data = await api(path, options);
+    await loadGroups();
+    renderGallery();
+    const next = reopenAsset && assets.find((a) => String(a.id) === String(reopenAsset.id));
+    if (next) openModal(next); else closeModal();
+    return data;
+  } catch (err) {
+    banner("Não consegui atualizar o grupo: " + err.message, "error");
+    return null;
+  }
+}
+function wireGroupPanel(g) {
+  if (!g) return;
+  $("group-save").onclick = () => groupMutate("/api/groups/" + encodeURIComponent(g.id), {
+    method: "PUT",
+    body: JSON.stringify({ name: $("group-edit-name").value.trim(), description: $("group-edit-desc").value.trim() })
+  }, modalAsset);
+  $("group-dissolve").onclick = () => {
+    if (!confirm("Desfazer este grupo? Nenhum arquivo é apagado, os itens só voltam a aparecer separados.")) return;
+    compareAssetId = null;
+    groupMutate("/api/groups/" + encodeURIComponent(g.id), { method: "DELETE" }, modalAsset);
+  };
+  const search = $("group-add-search");
+  search.addEventListener("input", () => {
+    const q = search.value.trim().toLowerCase();
+    const box = $("group-add-results");
+    if (q.length < 2) { box.innerHTML = ""; return; }
+    const found = assets.filter((a) => !groupByAsset.has(String(a.id)) && assetPath(a).toLowerCase().includes(q)).slice(0, 8);
+    box.innerHTML = found.length
+      ? found.map((a) => `<button type="button" data-add="${esc(a.id)}">+ ${esc(a.filename || "sem nome")} <span class="note">${esc(assetCollection(a))}</span></button>`).join("")
+      : '<p class="note">Nada fora de grupo com esse nome.</p>';
+    box.querySelectorAll("[data-add]").forEach((b) => b.onclick = () =>
+      groupMutate("/api/groups/" + encodeURIComponent(g.id) + "/items", {
+        method: "POST", body: JSON.stringify({ asset_ids: [b.dataset.add] })
+      }, modalAsset));
+  });
+  document.querySelectorAll("[data-group-item]").forEach((row) => {
+    row.addEventListener("click", (e) => {
+      if (e.target.closest("[data-g]")) return;
+      const a = assets.find((x) => String(x.id) === row.dataset.groupItem);
+      if (a) openModal(a);
+    });
+  });
+  document.querySelectorAll("[data-g]").forEach((b) => b.onclick = async () => {
+    const items = groupAssets(g);
+    const i = items.findIndex((a) => String(a.id) === b.dataset.id);
+    if (i < 0) return;
+    if (b.dataset.g === "cover") {
+      return groupMutate("/api/groups/" + encodeURIComponent(g.id), {
+        method: "PUT", body: JSON.stringify({ cover_asset_id: b.dataset.id })
+      }, modalAsset);
+    }
+    if (b.dataset.g === "remove") {
+      const reopen = String(modalAsset.id) === b.dataset.id
+        ? items.find((a) => String(a.id) !== b.dataset.id) : modalAsset;
+      return groupMutate("/api/groups/" + encodeURIComponent(g.id) + "/items/" + encodeURIComponent(b.dataset.id),
+        { method: "DELETE" }, reopen);
+    }
+    if (b.dataset.g === "compare") {
+      compareAssetId = compareAssetId === b.dataset.id ? null : b.dataset.id;
+      return openModal(modalAsset);
+    }
+    const j = b.dataset.g === "up" ? i + 1 : i - 1;
+    if (j < 0 || j >= items.length) return;
+    const order = items.map((a) => String(a.id));
+    [order[i], order[j]] = [order[j], order[i]];
+    return groupMutate("/api/groups/" + encodeURIComponent(g.id) + "/order", {
+      method: "PUT", body: JSON.stringify({ asset_ids: order })
+    }, modalAsset);
+  });
+}
 function openModal(a) {
   modalAsset = a;
   const d = decisionOf(a);
+  const g = groupByAsset.get(String(a.id)) || null;
+  const items = g ? groupAssets(g) : [];
+  const pos = g ? items.findIndex((x) => String(x.id) === String(a.id)) : -1;
+  const compare = compareAssetId && String(compareAssetId) !== String(a.id)
+    ? assets.find((x) => String(x.id) === String(compareAssetId)) : null;
   const driveLink = a.provider_file_id ? "https://drive.google.com/file/d/" + encodeURIComponent(a.provider_file_id) + "/view" : "#";
   $("modal-root").innerHTML = `<div class="modal-back" id="modal-back">
-    <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal ${g ? "wide" : ""}" role="dialog" aria-modal="true">
       <div class="row" style="justify-content:space-between;">
-        <h2 style="margin:0;">${esc(a.filename || "sem nome")}</h2>
+        <h2 style="margin:0;">${g && pos >= 0 ? '<span class="note">' + (pos + 1) + "/" + items.length + "</span> " : ""}${esc(a.filename || "sem nome")}</h2>
         <button class="ghost small" type="button" id="modal-close">Fechar (Esc)</button>
       </div>
       <p class="note">${esc(assetPath(a))}</p>
-      <img class="big" alt="" src="${esc(thumbUrl(a, true))}" onerror="this.style.display='none'">
-      <p class="note" style="margin-top:12px;">${esc(assetCollection(a))} · ${fmtBytes(a.size_bytes ?? a.size)}${a.width ? " · " + a.width + "×" + a.height : ""}${a.modified_at ? " · " + esc(String(a.modified_at).slice(0, 10)) : ""}</p>
-      <div id="modal-stars">${starsHtml(a)}</div>
-      <div class="actions" style="max-width:520px;">
-        <button type="button" data-m="fav" class="${d.favorite ? "on-fav" : ""}">♥ Favorita</button>
-        <button type="button" data-m="ok" class="${d.status === "approved" ? "on-ok" : ""}">Aprovar</button>
-        <button type="button" data-m="bad" class="${d.status === "rejected" ? "on-bad" : ""}">Rejeitar</button>
+      <div class="${g ? "modal-layout" : ""}">
+        <div>
+          <img class="big" alt="" src="${esc(thumbUrl(a, true))}" onerror="this.style.display='none'">
+          ${compare ? `<div class="compare-grid">
+            <figure><img alt="" src="${esc(thumbUrl(a, true))}" onerror="this.remove()"><figcaption>${esc(a.filename || "")}${a.width ? " · " + a.width + "×" + a.height : ""}</figcaption></figure>
+            <figure><img alt="" src="${esc(thumbUrl(compare, true))}" onerror="this.remove()"><figcaption>${esc(compare.filename || "")}${compare.width ? " · " + compare.width + "×" + compare.height : ""}</figcaption></figure>
+          </div>` : ""}
+          <p class="note" style="margin-top:12px;">${esc(assetCollection(a))} · ${fmtBytes(a.size_bytes ?? a.size)}${a.width ? " · " + a.width + "×" + a.height : ""}${a.modified_at ? " · " + esc(String(a.modified_at).slice(0, 10)) : ""}</p>
+          <div id="modal-stars">${starsHtml(a)}</div>
+          <div class="actions" style="max-width:520px;">
+            <button type="button" data-m="fav" class="${d.favorite ? "on-fav" : ""}">♥ Favorita</button>
+            <button type="button" data-m="ok" class="${d.status === "approved" ? "on-ok" : ""}">Aprovar</button>
+            <button type="button" data-m="bad" class="${d.status === "rejected" ? "on-bad" : ""}">Rejeitar</button>
+          </div>
+          <div class="row" style="margin-top:16px;">
+            <button class="ghost small" type="button" id="modal-prev">← Anterior</button>
+            <button class="ghost small" type="button" id="modal-next">Próxima →</button>
+            <a href="${esc(driveLink)}" target="_blank" rel="noopener"><button type="button" class="small">Abrir no Drive</button></a>
+          </div>
+          <p class="note">Teclas: setas navegam, 1 a 5 dão estrelas, F favorita, A aprova, R rejeita.</p>
+        </div>
+        ${g ? groupPanelHtml(g, a) : ""}
       </div>
-      <div class="row" style="margin-top:16px;">
-        <button class="ghost small" type="button" id="modal-prev">← Anterior</button>
-        <button class="ghost small" type="button" id="modal-next">Próxima →</button>
-        <a href="${esc(driveLink)}" target="_blank" rel="noopener"><button type="button" class="small">Abrir no Drive</button></a>
-      </div>
-      <p class="note">Teclas: setas navegam, 1 a 5 dão estrelas, F favorita, A aprova, R rejeita.</p>
     </div></div>`;
   $("modal-close").onclick = closeModal;
   $("modal-back").addEventListener("click", (e) => { if (e.target.id === "modal-back") closeModal(); });
@@ -635,8 +908,9 @@ function openModal(a) {
     if (b.dataset.m === "bad") await saveDecision(modalAsset, { status: cur.status === "rejected" ? "none" : "rejected" });
     openModal(modalAsset); renderGallery();
   });
+  wireGroupPanel(g);
 }
-function closeModal() { $("modal-root").innerHTML = ""; modalAsset = null; }
+function closeModal() { $("modal-root").innerHTML = ""; modalAsset = null; compareAssetId = null; }
 function stepModal(dir) {
   const i = filtered.findIndex((x) => x.id === modalAsset.id);
   const next = filtered[i + dir];

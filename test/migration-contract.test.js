@@ -76,7 +76,7 @@ test("schema migration is idempotent and additive", () => {
 test("worker health route checks D1 and returns a build marker", () => {
   assert.match(worker, /SELECT 1 AS ok/);
   assert.match(worker, /database: "connected"/);
-  assert.match(worker, /build: "bruma-cloudflare-galeria-/);
+  assert.match(worker, /build: "bruma-grupos-/);
 });
 
 test("frontend handles Google OAuth cancellation and provider errors", () => {
@@ -95,4 +95,28 @@ test("worker redirects OAuth callback failures back to the Bruma interface", () 
 
 test("no secret material in frontend or worker", () => {
   assert.doesNotMatch(frontend + worker, /GOCSPX-|sb_publishable|service_role/);
+});
+
+const groupsMigration = readFileSync(
+  new URL("../migrations/0003_groups.sql", import.meta.url), "utf8");
+
+test("virtual groups live in D1, never in Drive", () => {
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS groups/);
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS group_items/);
+  assert.match(groupsMigration, /CREATE TABLE IF NOT EXISTS group_items/);
+  assert.doesNotMatch(groupsMigration, /DROP TABLE|DELETE FROM/i);
+  for (const route of ["/api/groups"]) assert.ok(worker.includes('"' + route + '"'));
+  assert.ok(worker.includes("groups\\/([^/]+)\\/order"));
+  assert.ok(worker.includes("groups\\/([^/]+)\\/items"));
+  assert.match(worker, /already belong to another group/);
+  assert.match(worker, /version: "d1-v3"/);
+});
+
+test("frontend groups as a version stack with side panel", () => {
+  assert.match(frontend, /Agrupar selecionadas/);
+  assert.match(frontend, /Grupo de /);
+  assert.match(frontend, /Desfazer grupo/);
+  assert.match(frontend, /f-groups/);
+  assert.match(frontend, /\/api\/groups/);
+  assert.doesNotMatch(frontend, /—/);
 });

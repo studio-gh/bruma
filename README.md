@@ -7,7 +7,10 @@ Os arquivos nunca mudam de lugar. O Drive é somente leitura nesta versão:
 mandar pra lixeira continua na versão do Muse. Os grupos são virtuais,
 guardados no D1: pilha de versões da mesma obra, sem tocar no Drive.
 Links de aprovação abrem sem login pra pessoa aprovar, rejeitar e
-comentar os itens compartilhados.
+comentar os itens compartilhados. Duplicatas são decididas vendo:
+escolhe a cópia que fica, as outras entram numa fila de limpeza
+exportável, aprovada com o Jake e executada na lixeira do Drive com
+conferência visual em lote. O site nunca apaga do Drive.
 
 ## Arquitetura
 
@@ -54,6 +57,9 @@ comentar os itens compartilhados.
   itens daquele link, sem caminho do Drive. Quem tem o link vê as
   miniaturas daqueles itens. Link revogado ou expirado responde erro
   claro. Aprovar, rejeitar e comentar por item, com nome opcional.
+- `GET /api/duplicates/decisions`, `PUT /api/duplicates/decisions/:md5`
+  (`{keep_asset_id, status}` decided ou skipped), `DELETE` desfaz.
+  Decisão por grupo de md5 idêntico, validada contra o workspace.
 - `POST /api/sync` (`{folder_id}` na primeira chamada, depois
   `{folder_id, queue}` até `done: true`). Varre em lotes de pastas pra
   respeitar o limite de subrequests do Worker, salva todos os arquivos
@@ -113,3 +119,9 @@ Secrets (só no painel do Cloudflare, nunca no repositório):
 ## Testes
 
 `npm test` roda os testes de contrato entre frontend e Worker.
+
+A migração `migrations/0005_duplicate_decisions.sql` cria
+`duplicate_decisions`, idempotente e aplicada pelo Worker na primeira
+requisição. Se a cota diária de escrita do D1 gratuito estiver estourada,
+a criação adia sozinha e as decisões ficam no navegador até sincronizar.
+Health responde `version: "d1-v5"`.

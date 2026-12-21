@@ -93,6 +93,13 @@ function ensureSchema(env) {
           share_id TEXT NOT NULL, asset_id TEXT NOT NULL,
           position INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY (share_id, asset_id))`,
+      duplicate_decisions: `CREATE TABLE IF NOT EXISTS duplicate_decisions (
+          id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          md5_checksum TEXT NOT NULL, keep_asset_id TEXT,
+          status TEXT NOT NULL DEFAULT 'decided',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (workspace_id, md5_checksum))`,
       share_feedback: `CREATE TABLE IF NOT EXISTS share_feedback (
           id TEXT PRIMARY KEY, share_id TEXT NOT NULL, asset_id TEXT NOT NULL,
           reviewer_id TEXT NOT NULL, reviewer_name TEXT NOT NULL DEFAULT '',
@@ -116,7 +123,8 @@ function ensureSchema(env) {
         "CREATE INDEX IF NOT EXISTS idx_group_items_group ON group_items (group_id, position)",
         "CREATE INDEX IF NOT EXISTS idx_shares_workspace ON shares (workspace_id, created_at)",
         "CREATE INDEX IF NOT EXISTS idx_share_items_share ON share_items (share_id, position)",
-        "CREATE INDEX IF NOT EXISTS idx_share_feedback_share ON share_feedback (share_id, asset_id)"
+        "CREATE INDEX IF NOT EXISTS idx_share_feedback_share ON share_feedback (share_id, asset_id)",
+        "CREATE INDEX IF NOT EXISTS idx_duplicate_decisions_workspace ON duplicate_decisions (workspace_id, status)"
       ]) {
         try { await env.DB.prepare(sql).run(); }
         catch (error) { console.error("Bruma index create deferred:", error); }
@@ -797,6 +805,63 @@ async function postPublicFeedback(req, env, publicToken) {
 }
 
 
+/* ---------- decisoes de duplicatas (so no D1, Drive somente leitura) ---------- */
+async function listDuplicateDecisions(env, user) {
+  const w = await workspaceFor(env, user.user_id);
+  let rows;
+  try {
+    rows = await env.DB.prepare(
+      "SELECT md5_checksum, keep_asset_id, status, updated_at FROM duplicate_decisions WHERE workspace_id = ?"
+    ).bind(w.id).all();
+  } catch (error) {
+    // Tabela pode nascer depois da cota diaria do D1; nao quebra a tela.
+    console.error("Bruma duplicate decisions deferred:", error);
+    return json({ decisions: [], deferred: true });
+  }
+  return json({ decisions: rows.results || [] });
+}
+async function putDuplicateDecision(req, env, user, md5) {
+  const body = await req.json().catch(() => ({}));
+  const status = body.status === "skipped" ? "skipped" : "decided";
+  if (!/^[a-f0-9]{16,64}$/i.test(md5)) throw new HttpError(400, "md5 invalido");
+  const w = await workspaceFor(env, user.user_id);
+  let keepId = null;
+  if (status === "decided") {
+    keepId = String(body.keep_asset_id || "");
+    const asset = await env.DB.prepare(`
+      SELECT a.id FROM assets a JOIN galleries g ON g.id = a.gallery_id
+      WHERE a.id = ? AND g.workspace_id = ? AND a.md5_checksum = ?
+    `).bind(keepId, w.id, md5).first();
+    if (!asset) throw new HttpError(400, "A copia escolhida nao pertence a este grupo de duplicatas");
+  }
+  try {
+    await env.DB.prepare(`
+      INSERT INTO duplicate_decisions (id, workspace_id, user_id, md5_checksum, keep_asset_id, status)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(workspace_id, md5_checksum) DO UPDATE SET
+        user_id = excluded.user_id, keep_asset_id = excluded.keep_asset_id,
+        status = excluded.status, updated_at = datetime('now')
+    `).bind(token(16), w.id, user.user_id, md5, keepId, status).run();
+  } catch (error) {
+    console.error("Bruma duplicate decision write deferred:", error);
+    throw new HttpError(503, "O banco atingiu a cota diaria de escrita. A decisao ficou neste navegador e sincroniza depois das 21h de Brasilia.");
+  }
+  return json({ success: true, md5_checksum: md5, keep_asset_id: keepId, status });
+}
+async function deleteDuplicateDecision(env, user, md5) {
+  const w = await workspaceFor(env, user.user_id);
+  try {
+    await env.DB.prepare(
+      "DELETE FROM duplicate_decisions WHERE workspace_id = ? AND md5_checksum = ?"
+    ).bind(w.id, md5).run();
+  } catch (error) {
+    console.error("Bruma duplicate decision delete deferred:", error);
+    throw new HttpError(503, "O banco atingiu a cota diaria de escrita. Tente desfazer depois das 21h de Brasilia.");
+  }
+  return json({ success: true, md5_checksum: md5 });
+}
+
+
 async function route(req, env) {
   const u = new URL(req.url);
   if (req.method === "OPTIONS") {
@@ -808,7 +873,7 @@ async function route(req, env) {
     try {
       const result = await env.DB.prepare("SELECT 1 AS ok").first();
       if (result?.ok !== 1) throw new Error("D1 health query returned an unexpected result");
-      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v4", build: "bruma-links-20261221" });
+      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v5", build: "bruma-duplicatas-20261221" });
     } catch (error) {
       console.error("Bruma D1 health check failed:", error);
       return json({ app: "Bruma API", status: "degraded", database: "unavailable" }, 503);
@@ -856,6 +921,10 @@ async function route(req, env) {
   const group = u.pathname.match(/^\/api\/groups\/([^/]+)$/);
   if (group && req.method === "PUT") return updateGroup(req, env, user, decodeURIComponent(group[1]));
   if (group && req.method === "DELETE") return deleteGroup(env, user, decodeURIComponent(group[1]));
+  if (u.pathname === "/api/duplicates/decisions" && req.method === "GET") return listDuplicateDecisions(env, user);
+  const dupDecision = u.pathname.match(/^\/api\/duplicates\/decisions\/([^/]+)$/);
+  if (dupDecision && req.method === "PUT") return putDuplicateDecision(req, env, user, decodeURIComponent(dupDecision[1]));
+  if (dupDecision && req.method === "DELETE") return deleteDuplicateDecision(env, user, decodeURIComponent(dupDecision[1]));
   if (u.pathname === "/api/shares" && req.method === "GET") return listShares(env, user);
   if (u.pathname === "/api/shares" && req.method === "POST") return createShare(req, env, user);
   const shareFb = u.pathname.match(/^\/api\/shares\/([^/]+)\/feedback$/);

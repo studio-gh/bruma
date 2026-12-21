@@ -85,6 +85,35 @@ function ensureSchema(env) {
       await env.DB.prepare(
         "CREATE INDEX IF NOT EXISTS idx_assets_gallery ON assets (gallery_id)"
       ).run();
+      // Mirrors migrations/0003_groups.sql. Virtual groups live only in D1;
+      // nothing is created, moved or renamed in Google Drive.
+      await env.DB.prepare(`
+        CREATE TABLE IF NOT EXISTS groups (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          name TEXT NOT NULL DEFAULT '',
+          description TEXT NOT NULL DEFAULT '',
+          cover_asset_id TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+      `).run();
+      await env.DB.prepare(`
+        CREATE TABLE IF NOT EXISTS group_items (
+          group_id TEXT NOT NULL,
+          asset_id TEXT NOT NULL UNIQUE,
+          position INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (group_id, asset_id)
+        )
+      `).run();
+      await env.DB.prepare(
+        "CREATE INDEX IF NOT EXISTS idx_groups_workspace ON groups (workspace_id)"
+      ).run();
+      await env.DB.prepare(
+        "CREATE INDEX IF NOT EXISTS idx_group_items_group ON group_items (group_id, position)"
+      ).run();
     })().catch(error => { schemaReady = null; throw error; });
   }
   return schemaReady;
@@ -447,6 +476,151 @@ async function putAnnotation(req, env, user, assetId) {
   return json({ success: true, asset_id: assetId, rating, favorite: !!favorite, status });
 }
 
+/* ---------- grupos virtuais (pilha de versoes, so no D1) ---------- */
+async function groupRow(env, workspaceId, groupId) {
+  const g = await env.DB.prepare(
+    "SELECT id, name, description, cover_asset_id, created_at, updated_at FROM groups WHERE id = ? AND workspace_id = ?"
+  ).bind(groupId, workspaceId).first();
+  if (!g) throw new HttpError(404, "Group not found");
+  return g;
+}
+async function groupPayload(env, workspaceId, group) {
+  const rows = await env.DB.prepare(
+    "SELECT asset_id, position FROM group_items WHERE group_id = ? ORDER BY position ASC, created_at ASC"
+  ).bind(group.id).all();
+  return { ...group, items: (rows.results || []).map(r => ({ asset_id: r.asset_id, position: r.position })) };
+}
+async function validateAssetIds(env, workspaceId, raw, { min = 1, max = 500 } = {}) {
+  if (!Array.isArray(raw)) throw new HttpError(400, "asset_ids must be an array");
+  const ids = [...new Set(raw.filter(x => typeof x === "string" && x.length <= 128))];
+  if (ids.length < min || ids.length > max) throw new HttpError(400, "asset_ids must contain " + min + " to " + max + " items");
+  const marks = ids.map(() => "?").join(",");
+  const rows = await env.DB.prepare(
+    "SELECT a.id FROM assets a JOIN galleries g ON g.id = a.gallery_id WHERE g.workspace_id = ? AND a.id IN (" + marks + ")"
+  ).bind(workspaceId, ...ids).all();
+  if ((rows.results || []).length !== ids.length) throw new HttpError(404, "One or more assets were not found in this workspace");
+  return ids;
+}
+async function assertUngrouped(env, ids, exceptGroupId = null) {
+  const marks = ids.map(() => "?").join(",");
+  const rows = await env.DB.prepare(
+    "SELECT asset_id, group_id FROM group_items WHERE asset_id IN (" + marks + ")"
+  ).bind(...ids).all();
+  const clash = (rows.results || []).find(r => r.group_id !== exceptGroupId);
+  if (clash) throw new HttpError(409, "One or more assets already belong to another group");
+}
+const cleanText = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
+async function listGroups(env, user) {
+  const w = await workspaceFor(env, user.user_id);
+  const rows = await env.DB.prepare(
+    "SELECT id, name, description, cover_asset_id, created_at, updated_at FROM groups WHERE workspace_id = ? ORDER BY updated_at DESC"
+  ).bind(w.id).all();
+  const groups = [];
+  for (const g of rows.results || []) groups.push(await groupPayload(env, w.id, g));
+  return json({ groups });
+}
+async function createGroup(req, env, user) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const ids = await validateAssetIds(env, w.id, body.asset_ids, { min: 2 });
+  await assertUngrouped(env, ids);
+  const id = token(16);
+  await env.DB.prepare(
+    "INSERT INTO groups (id, workspace_id, user_id, name, description, cover_asset_id) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(id, w.id, user.user_id, cleanText(body.name, 160), cleanText(body.description, 2000), ids[ids.length - 1]).run();
+  const statements = ids.map((assetId, i) => env.DB.prepare(
+    "INSERT INTO group_items (group_id, asset_id, position) VALUES (?, ?, ?)"
+  ).bind(id, assetId, i));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  return json({ success: true, group: await groupPayload(env, w.id, await groupRow(env, w.id, id)) }, 201);
+}
+async function updateGroup(req, env, user, groupId) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const group = await groupRow(env, w.id, groupId);
+  const name = body.name === undefined ? group.name : cleanText(body.name, 160);
+  const description = body.description === undefined ? group.description : cleanText(body.description, 2000);
+  let cover = group.cover_asset_id;
+  if (body.cover_asset_id !== undefined) {
+    const item = await env.DB.prepare(
+      "SELECT asset_id FROM group_items WHERE group_id = ? AND asset_id = ?"
+    ).bind(groupId, String(body.cover_asset_id)).first();
+    if (!item) throw new HttpError(400, "Cover must be an item of this group");
+    cover = item.asset_id;
+  }
+  await env.DB.prepare(
+    "UPDATE groups SET name = ?, description = ?, cover_asset_id = ?, updated_at = datetime('now') WHERE id = ? AND workspace_id = ?"
+  ).bind(name, description, cover, groupId, w.id).run();
+  return json({ success: true, group: await groupPayload(env, w.id, await groupRow(env, w.id, groupId)) });
+}
+async function deleteGroup(env, user, groupId) {
+  const w = await workspaceFor(env, user.user_id);
+  await groupRow(env, w.id, groupId);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM group_items WHERE group_id = ?").bind(groupId),
+    env.DB.prepare("DELETE FROM groups WHERE id = ? AND workspace_id = ?").bind(groupId, w.id)
+  ]);
+  return json({ success: true });
+}
+async function addGroupItems(req, env, user, groupId) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  await groupRow(env, w.id, groupId);
+  const ids = await validateAssetIds(env, w.id, body.asset_ids);
+  await assertUngrouped(env, ids, groupId);
+  const current = await env.DB.prepare(
+    "SELECT asset_id, COALESCE(MAX(position), -1) AS max_pos FROM group_items WHERE group_id = ?"
+  ).bind(groupId).first();
+  const existing = new Set(((await env.DB.prepare(
+    "SELECT asset_id FROM group_items WHERE group_id = ?").bind(groupId).all()).results || []).map(r => r.asset_id));
+  const fresh = ids.filter(id => !existing.has(id));
+  let pos = Number(current?.max_pos ?? -1) + 1;
+  const statements = fresh.map(assetId => env.DB.prepare(
+    "INSERT INTO group_items (group_id, asset_id, position) VALUES (?, ?, ?)"
+  ).bind(groupId, assetId, pos++));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  await env.DB.prepare("UPDATE groups SET updated_at = datetime('now') WHERE id = ?").bind(groupId).run();
+  return json({ success: true, added: fresh.length, group: await groupPayload(env, w.id, await groupRow(env, w.id, groupId)) });
+}
+async function removeGroupItem(env, user, groupId, assetId) {
+  const w = await workspaceFor(env, user.user_id);
+  const group = await groupRow(env, w.id, groupId);
+  const result = await env.DB.prepare(
+    "DELETE FROM group_items WHERE group_id = ? AND asset_id = ?"
+  ).bind(groupId, assetId).run();
+  if (!result.meta?.changes) throw new HttpError(404, "Item not found in this group");
+  const remaining = await env.DB.prepare(
+    "SELECT asset_id FROM group_items WHERE group_id = ? ORDER BY position ASC"
+  ).bind(groupId).all();
+  const left = (remaining.results || []).map(r => r.asset_id);
+  if (left.length === 0) {
+    await env.DB.prepare("DELETE FROM groups WHERE id = ? AND workspace_id = ?").bind(groupId, w.id).run();
+    return json({ success: true, group: null });
+  }
+  const cover = left.includes(group.cover_asset_id) ? group.cover_asset_id : left[left.length - 1];
+  await env.DB.prepare(
+    "UPDATE groups SET cover_asset_id = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(cover, groupId).run();
+  return json({ success: true, group: await groupPayload(env, w.id, await groupRow(env, w.id, groupId)) });
+}
+async function reorderGroup(req, env, user, groupId) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  await groupRow(env, w.id, groupId);
+  const ids = await validateAssetIds(env, w.id, body.asset_ids);
+  const current = ((await env.DB.prepare(
+    "SELECT asset_id FROM group_items WHERE group_id = ?").bind(groupId).all()).results || []).map(r => r.asset_id);
+  if (ids.length !== current.length || ids.some(id => !current.includes(id))) {
+    throw new HttpError(400, "Order must list every item of this group exactly once");
+  }
+  const statements = ids.map((assetId, i) => env.DB.prepare(
+    "UPDATE group_items SET position = ? WHERE group_id = ? AND asset_id = ?"
+  ).bind(i, groupId, assetId));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  await env.DB.prepare("UPDATE groups SET updated_at = datetime('now') WHERE id = ?").bind(groupId).run();
+  return json({ success: true, group: await groupPayload(env, w.id, await groupRow(env, w.id, groupId)) });
+}
+
 async function route(req, env) {
   const u = new URL(req.url);
   if (req.method === "OPTIONS") {
@@ -458,7 +632,7 @@ async function route(req, env) {
     try {
       const result = await env.DB.prepare("SELECT 1 AS ok").first();
       if (result?.ok !== 1) throw new Error("D1 health query returned an unexpected result");
-      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v2", build: "bruma-cloudflare-galeria-20261218" });
+      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v3", build: "bruma-grupos-20261221" });
     } catch (error) {
       console.error("Bruma D1 health check failed:", error);
       return json({ app: "Bruma API", status: "degraded", database: "unavailable" }, 503);
@@ -491,6 +665,17 @@ async function route(req, env) {
   const annotation = u.pathname.match(/^\/api\/annotations\/([^/]+)$/);
   if (annotation && req.method === "PUT") return putAnnotation(req, env, user, decodeURIComponent(annotation[1]));
   if (u.pathname === "/api/sync" && req.method === "POST") return sync(req, env, user);
+  if (u.pathname === "/api/groups" && req.method === "GET") return listGroups(env, user);
+  if (u.pathname === "/api/groups" && req.method === "POST") return createGroup(req, env, user);
+  const groupOrder = u.pathname.match(/^\/api\/groups\/([^/]+)\/order$/);
+  if (groupOrder && req.method === "PUT") return reorderGroup(req, env, user, decodeURIComponent(groupOrder[1]));
+  const groupItems = u.pathname.match(/^\/api\/groups\/([^/]+)\/items$/);
+  if (groupItems && req.method === "POST") return addGroupItems(req, env, user, decodeURIComponent(groupItems[1]));
+  const groupItem = u.pathname.match(/^\/api\/groups\/([^/]+)\/items\/([^/]+)$/);
+  if (groupItem && req.method === "DELETE") return removeGroupItem(env, user, decodeURIComponent(groupItem[1]), decodeURIComponent(groupItem[2]));
+  const group = u.pathname.match(/^\/api\/groups\/([^/]+)$/);
+  if (group && req.method === "PUT") return updateGroup(req, env, user, decodeURIComponent(group[1]));
+  if (group && req.method === "DELETE") return deleteGroup(env, user, decodeURIComponent(group[1]));
   const assets = u.pathname.match(/^\/api\/galleries\/([^/]+)\/assets$/);
   if (assets && req.method === "GET") return listAssets(env, user, decodeURIComponent(assets[1]));
   const del = u.pathname.match(/^\/api\/galleries\/([^/]+)$/);
@@ -501,7 +686,7 @@ export default {
   async fetch(req, env) {
     try {
       requireConfig(env);
-      if (new URL(req.url).pathname !== "/health") await ensureSchema(env);
+      await ensureSchema(env);
       return await route(req, env);
     } catch (e) {
       console.error("Bruma API error:", e);

@@ -1,6 +1,6 @@
 const corsHeaders = {
   "Access-Control-Allow-Origin": "https://studio-gh.github.io",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
   "Vary": "Origin"
 };
@@ -46,6 +46,92 @@ function requireConfig(env) {
   for (const key of ["DB", "APP_URL", "APP_ORIGIN", "WORKER_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TOKEN_ENCRYPTION_KEY"]) {
     if (!env[key]) throw new Error("Missing configuration: " + key);
   }
+}
+let schemaReady = null;
+let schemaReadyAt = 0;
+function ensureSchema(env) {
+  // Idempotent and read-first: only writes when something is actually
+  // missing, so a warm database costs zero D1 writes per cold start.
+  // If creation is blocked (for example the free tier daily write limit),
+  // existing routes keep serving and creation retries on a later isolate.
+  if (schemaReady && Date.now() - schemaReadyAt < 300000) return schemaReady;
+  schemaReadyAt = Date.now();
+  schemaReady = (async () => {
+    const tables = new Set(((await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table'").all()).results || []).map(r => r.name));
+    const info = await env.DB.prepare("PRAGMA table_info(assets)").all();
+    const columns = new Set((info.results || []).map(row => row.name));
+    const wanted = { path: "TEXT", size_bytes: "INTEGER", md5_checksum: "TEXT", modified_at: "TEXT" };
+    for (const [name, type] of Object.entries(wanted)) {
+      if (!columns.has(name)) await env.DB.prepare("ALTER TABLE assets ADD COLUMN " + name + " " + type).run();
+    }
+    const creates = {
+      annotations: `CREATE TABLE IF NOT EXISTS annotations (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+          rating INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'none',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (user_id, asset_id))`,
+      groups: `CREATE TABLE IF NOT EXISTS groups (
+          id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+          cover_asset_id TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+      group_items: `CREATE TABLE IF NOT EXISTS group_items (
+          group_id TEXT NOT NULL, asset_id TEXT NOT NULL UNIQUE,
+          position INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (group_id, asset_id))`,
+      shares: `CREATE TABLE IF NOT EXISTS shares (
+          id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT '',
+          source_type TEXT NOT NULL DEFAULT 'selection', source_label TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), expires_at TEXT, revoked_at TEXT)`,
+      share_items: `CREATE TABLE IF NOT EXISTS share_items (
+          share_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+          position INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (share_id, asset_id))`,
+      duplicate_decisions: `CREATE TABLE IF NOT EXISTS duplicate_decisions (
+          id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          md5_checksum TEXT NOT NULL, keep_asset_id TEXT,
+          status TEXT NOT NULL DEFAULT 'decided',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (workspace_id, md5_checksum))`,
+      share_feedback: `CREATE TABLE IF NOT EXISTS share_feedback (
+          id TEXT PRIMARY KEY, share_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+          reviewer_id TEXT NOT NULL, reviewer_name TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'none', comment TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (share_id, asset_id, reviewer_id))`
+    };
+    let createdAny = false;
+    for (const [name, sql] of Object.entries(creates)) {
+      if (!tables.has(name)) {
+        try { await env.DB.prepare(sql).run(); createdAny = true; }
+        catch (error) { console.error("Bruma schema create deferred for " + name + ":", error); }
+      }
+    }
+    if (createdAny) {
+      for (const sql of [
+        "CREATE INDEX IF NOT EXISTS idx_annotations_user ON annotations (user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_assets_gallery ON assets (gallery_id)",
+        "CREATE INDEX IF NOT EXISTS idx_groups_workspace ON groups (workspace_id)",
+        "CREATE INDEX IF NOT EXISTS idx_group_items_group ON group_items (group_id, position)",
+        "CREATE INDEX IF NOT EXISTS idx_shares_workspace ON shares (workspace_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_share_items_share ON share_items (share_id, position)",
+        "CREATE INDEX IF NOT EXISTS idx_share_feedback_share ON share_feedback (share_id, asset_id)",
+        "CREATE INDEX IF NOT EXISTS idx_duplicate_decisions_workspace ON duplicate_decisions (workspace_id, status)"
+      ]) {
+        try { await env.DB.prepare(sql).run(); }
+        catch (error) { console.error("Bruma index create deferred:", error); }
+      }
+    }
+  })().catch(error => { schemaReady = null; throw error; });
+  return schemaReady;
 }
 function redirect(url, headers = {}) {
   return new Response(null, { status: 302, headers: { Location: url, ...headers } });
@@ -218,86 +304,107 @@ async function driveJson(access, url) {
   if (!res.ok) throw new HttpError(res.status === 401 ? 401 : 502, body.error?.message || "Google Drive API error");
   return body;
 }
-async function collectFiles(access, root) {
-  const queue = [root], seen = new Set(), files = [];
+const SYNC_FOLDERS_PER_CALL = 10;
+
+async function collectBatch(access, queue) {
+  // Processes a bounded number of folders per invocation so a huge Drive tree
+  // stays inside Worker subrequest limits. The remaining queue goes back to
+  // the frontend, which calls again until done.
   const folderType = "application/vnd.google-apps.folder";
-  while (queue.length) {
-    const id = queue.shift();
-    if (seen.has(id)) continue;
-    seen.add(id);
+  const pending = [...queue];
+  const files = [];
+  let scanned = 0;
+  while (pending.length && scanned < SYNC_FOLDERS_PER_CALL) {
+    const folder = pending.shift();
+    scanned++;
     let page = null;
     do {
       const p = new URLSearchParams({
-        q: "'" + id.replace(/'/g, "\\'") + "' in parents and trashed = false",
-        fields: "nextPageToken,files(id,name,mimeType,thumbnailLink,imageMediaMetadata,size)",
+        q: "'" + folder.id.replace(/'/g, "\\'") + "' in parents and trashed = false",
+        fields: "nextPageToken,files(id,name,mimeType,thumbnailLink,imageMediaMetadata,size,md5Checksum,modifiedTime)",
         pageSize: "1000"
       });
       if (page) p.set("pageToken", page);
       const result = await driveJson(access, "https://www.googleapis.com/drive/v3/files?" + p);
       for (const file of result.files || []) {
-        if (file.mimeType === folderType) queue.push(file.id);
-        else if (typeof file.mimeType === "string" && file.mimeType.startsWith("image/")) files.push(file);
+        const path = folder.path + "/" + file.name;
+        if (file.mimeType === folderType) pending.push({ id: file.id, path });
+        else files.push({ ...file, path });
       }
       page = result.nextPageToken || null;
     } while (page);
   }
-  return { files, foldersScanned: seen.size };
+  return { files, queue: pending, foldersScanned: scanned };
 }
+
+async function saveFiles(env, galleryId, files) {
+  const statements = files.map(file => env.DB.prepare(`
+    INSERT INTO assets (id, gallery_id, provider_file_id, filename, thumbnail_url, width, height,
+      mime_type, path, size_bytes, md5_checksum, modified_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(provider_file_id) DO UPDATE SET
+      gallery_id = excluded.gallery_id,
+      filename = excluded.filename,
+      thumbnail_url = excluded.thumbnail_url,
+      width = excluded.width,
+      height = excluded.height,
+      mime_type = excluded.mime_type,
+      path = excluded.path,
+      size_bytes = excluded.size_bytes,
+      md5_checksum = excluded.md5_checksum,
+      modified_at = excluded.modified_at,
+      updated_at = datetime('now')
+  `).bind(
+    token(16), galleryId, file.id, file.name, file.thumbnailLink || null,
+    file.imageMediaMetadata?.width || null, file.imageMediaMetadata?.height || null,
+    file.mimeType || null, file.path,
+    file.size ? Number(file.size) : null, file.md5Checksum || null, file.modifiedTime || null
+  ));
+  for (let i = 0; i < statements.length; i += 100) {
+    await env.DB.batch(statements.slice(i, i + 100));
+  }
+}
+
 async function sync(req, env, user) {
   const body = await req.json().catch(() => ({}));
   const folder = typeof body.folder_id === "string" ? body.folder_id.trim() : "";
   if (!folder || folder.length > 512) throw new HttpError(400, "Valid folder_id required");
   const workspace = await workspaceFor(env, user.user_id);
   const { conn, access } = await driveAccess(env, workspace.id);
-  // Verify the selected item exists, is a folder, and is accessible before creating a gallery.
-  const folderInfo = await driveJson(access, "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(folder) + "?fields=id,name,mimeType,trashed");
-  if (folderInfo.mimeType !== "application/vnd.google-apps.folder" || folderInfo.trashed) {
-    throw new HttpError(400, "The selected Google Drive item is not an available folder");
-  }
-  const { files, foldersScanned } = await collectFiles(access, folder);
+  let queue = Array.isArray(body.queue)
+    ? body.queue.filter(item => item && typeof item.id === "string" && typeof item.path === "string").slice(0, 20000)
+    : null;
   let gallery = await env.DB.prepare("SELECT id FROM galleries WHERE workspace_id = ? AND folder_id = ? LIMIT 1")
     .bind(workspace.id, folder).first();
-  if (!gallery) {
-    const id = token(16);
-    await env.DB.prepare(`
-      INSERT INTO galleries (id, workspace_id, cloud_connection_id, title, slug, folder_id)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).bind(id, workspace.id, conn.id, "Pasta " + folder, "drive-" + (await digest(folder)).slice(0, 12), folder).run();
-    gallery = { id };
-  } else {
-    await env.DB.prepare("UPDATE galleries SET cloud_connection_id = ?, updated_at = datetime('now') WHERE id = ?")
-      .bind(conn.id, gallery.id).run();
-  }
-  for (const file of files) {
-    const old = await env.DB.prepare("SELECT id FROM assets WHERE provider_file_id = ? AND gallery_id = ? LIMIT 1")
-      .bind(file.id, gallery.id).first();
-    if (old) {
-      // Keep a Drive file in its current gallery only when the same file was already indexed there.
-      // The provider_file_id is globally unique in D1, so a sync cannot create duplicate records.
-      await env.DB.prepare(`
-        UPDATE assets SET filename = ?, thumbnail_url = ?, width = ?, height = ?,
-          mime_type = ?, updated_at = datetime('now') WHERE provider_file_id = ? AND gallery_id = ?
-      `).bind(file.name, file.thumbnailLink || null, file.imageMediaMetadata?.width || null,
-        file.imageMediaMetadata?.height || null, file.mimeType || null, file.id, gallery.id).run();
-    } else {
-      await env.DB.prepare(`
-        INSERT INTO assets (id, gallery_id, provider_file_id, filename, thumbnail_url, width, height, mime_type)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).bind(token(16), gallery.id, file.id, file.name, file.thumbnailLink || null,
-        file.imageMediaMetadata?.width || null, file.imageMediaMetadata?.height || null, file.mimeType || null).run();
+  if (!queue) {
+    // First call of a sync: verify the folder exists and is accessible before creating a gallery.
+    const folderInfo = await driveJson(access, "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(folder) + "?fields=id,name,mimeType,trashed");
+    if (folderInfo.mimeType !== "application/vnd.google-apps.folder" || folderInfo.trashed) {
+      throw new HttpError(400, "The selected Google Drive item is not an available folder");
     }
+    if (!gallery) {
+      const id = token(16);
+      await env.DB.prepare(`
+        INSERT INTO galleries (id, workspace_id, cloud_connection_id, title, slug, folder_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).bind(id, workspace.id, conn.id, folderInfo.name || "Pasta do Drive",
+        "drive-" + (await digest(folder)).slice(0, 12), folder).run();
+      gallery = { id };
+    }
+    queue = [{ id: folder, path: folderInfo.name || "Drive" }];
   }
+  if (!gallery) throw new HttpError(409, "Gallery not found. Start the sync again.");
+  await env.DB.prepare("UPDATE galleries SET cloud_connection_id = ?, updated_at = datetime('now') WHERE id = ?")
+    .bind(conn.id, gallery.id).run();
+  const { files, queue: pending, foldersScanned } = await collectBatch(access, queue);
+  await saveFiles(env, gallery.id, files);
   return json({
     success: true, gallery_id: gallery.id, folder_id: folder,
-    folders_scanned: foldersScanned, files_found: files.length, files_saved: files.length,
-    files: files.map(f => ({
-      id: f.id, name: f.name, mime_type: f.mimeType || null,
-      thumbnail_url: f.thumbnailLink || null,
-      width: f.imageMediaMetadata?.width || null,
-      height: f.imageMediaMetadata?.height || null
-    }))
+    folders_scanned: foldersScanned, files_saved: files.length,
+    queue: pending, done: pending.length === 0
   });
 }
+
 async function listGalleries(env, user) {
   const w = await workspaceFor(env, user.user_id);
   const rows = await env.DB.prepare(`
@@ -313,7 +420,8 @@ async function listAssets(env, user, id) {
     .bind(id, w.id).first();
   if (!gallery) throw new HttpError(404, "Gallery not found");
   const rows = await env.DB.prepare(`
-    SELECT id, provider_file_id, filename, thumbnail_url, width, height, mime_type, created_at
+    SELECT id, provider_file_id, filename, thumbnail_url, width, height, mime_type,
+      path, size_bytes, md5_checksum, modified_at, created_at
     FROM assets WHERE gallery_id = ? ORDER BY filename COLLATE NOCASE
   `).bind(id).all();
   return json({ assets: rows.results || [] });
@@ -325,6 +433,435 @@ async function deleteGallery(env, user, id) {
   if (!result.meta?.changes) throw new HttpError(404, "Gallery not found");
   return json({ success: true });
 }
+async function listAllAssets(req, env, user) {
+  const w = await workspaceFor(env, user.user_id);
+  const u = new URL(req.url);
+  const limit = Math.min(Math.max(Number(u.searchParams.get("limit")) || 5000, 1), 10000);
+  const offset = Math.max(Number(u.searchParams.get("offset")) || 0, 0);
+  const rows = await env.DB.prepare(`
+    SELECT a.id, a.provider_file_id, a.filename, a.thumbnail_url, a.width, a.height,
+      a.mime_type, a.path, a.size_bytes, a.md5_checksum, a.modified_at, a.created_at,
+      COALESCE(an.rating, 0) AS rating,
+      COALESCE(an.favorite, 0) AS favorite,
+      COALESCE(an.status, 'none') AS status
+    FROM assets a
+    JOIN galleries g ON g.id = a.gallery_id
+    LEFT JOIN annotations an ON an.asset_id = a.id AND an.user_id = ?
+    WHERE g.workspace_id = ?
+    ORDER BY a.path COLLATE NOCASE, a.filename COLLATE NOCASE
+    LIMIT ? OFFSET ?
+  `).bind(user.user_id, w.id, limit, offset).all();
+  return json({ assets: rows.results || [], limit, offset });
+}
+
+async function listAnnotations(env, user) {
+  const rows = await env.DB.prepare(`
+    SELECT asset_id, rating, favorite, status, updated_at
+    FROM annotations WHERE user_id = ?
+  `).bind(user.user_id).all();
+  return json({ annotations: rows.results || [] });
+}
+
+async function putAnnotation(req, env, user, assetId) {
+  const body = await req.json().catch(() => ({}));
+  const rating = Number(body.rating);
+  const status = body.status;
+  if (!Number.isInteger(rating) || rating < 0 || rating > 5) {
+    throw new HttpError(400, "rating must be an integer from 0 to 5");
+  }
+  if (!["none", "approved", "rejected"].includes(status)) {
+    throw new HttpError(400, "status must be none, approved or rejected");
+  }
+  const favorite = body.favorite ? 1 : 0;
+  const w = await workspaceFor(env, user.user_id);
+  const asset = await env.DB.prepare(`
+    SELECT a.id FROM assets a JOIN galleries g ON g.id = a.gallery_id
+    WHERE a.id = ? AND g.workspace_id = ?
+  `).bind(assetId, w.id).first();
+  if (!asset) throw new HttpError(404, "Asset not found");
+  await env.DB.prepare(`
+    INSERT INTO annotations (id, user_id, asset_id, rating, favorite, status)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, asset_id) DO UPDATE SET
+      rating = excluded.rating,
+      favorite = excluded.favorite,
+      status = excluded.status,
+      updated_at = datetime('now')
+  `).bind(token(16), user.user_id, assetId, rating, favorite, status).run();
+  return json({ success: true, asset_id: assetId, rating, favorite: !!favorite, status });
+}
+
+/* ---------- grupos virtuais (pilha de versoes, so no D1) ---------- */
+async function groupRow(env, workspaceId, groupId) {
+  const g = await env.DB.prepare(
+    "SELECT id, name, description, cover_asset_id, created_at, updated_at FROM groups WHERE id = ? AND workspace_id = ?"
+  ).bind(groupId, workspaceId).first();
+  if (!g) throw new HttpError(404, "Group not found");
+  return g;
+}
+async function groupPayload(env, workspaceId, group) {
+  const rows = await env.DB.prepare(
+    "SELECT asset_id, position FROM group_items WHERE group_id = ? ORDER BY position ASC, created_at ASC"
+  ).bind(group.id).all();
+  return { ...group, items: (rows.results || []).map(r => ({ asset_id: r.asset_id, position: r.position })) };
+}
+async function validateAssetIds(env, workspaceId, raw, { min = 1, max = 500 } = {}) {
+  if (!Array.isArray(raw)) throw new HttpError(400, "asset_ids must be an array");
+  const ids = [...new Set(raw.filter(x => typeof x === "string" && x.length <= 128))];
+  if (ids.length < min || ids.length > max) throw new HttpError(400, "asset_ids must contain " + min + " to " + max + " items");
+  const marks = ids.map(() => "?").join(",");
+  const rows = await env.DB.prepare(
+    "SELECT a.id FROM assets a JOIN galleries g ON g.id = a.gallery_id WHERE g.workspace_id = ? AND a.id IN (" + marks + ")"
+  ).bind(workspaceId, ...ids).all();
+  if ((rows.results || []).length !== ids.length) throw new HttpError(404, "One or more assets were not found in this workspace");
+  return ids;
+}
+async function assertUngrouped(env, ids, exceptGroupId = null) {
+  const marks = ids.map(() => "?").join(",");
+  const rows = await env.DB.prepare(
+    "SELECT asset_id, group_id FROM group_items WHERE asset_id IN (" + marks + ")"
+  ).bind(...ids).all();
+  const clash = (rows.results || []).find(r => r.group_id !== exceptGroupId);
+  if (clash) throw new HttpError(409, "One or more assets already belong to another group");
+}
+const cleanText = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
+async function listGroups(env, user) {
+  const w = await workspaceFor(env, user.user_id);
+  const rows = await env.DB.prepare(
+    "SELECT id, name, description, cover_asset_id, created_at, updated_at FROM groups WHERE workspace_id = ? ORDER BY updated_at DESC"
+  ).bind(w.id).all();
+  const groups = [];
+  for (const g of rows.results || []) groups.push(await groupPayload(env, w.id, g));
+  return json({ groups });
+}
+async function createGroup(req, env, user) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const ids = await validateAssetIds(env, w.id, body.asset_ids, { min: 2 });
+  await assertUngrouped(env, ids);
+  const id = token(16);
+  await env.DB.prepare(
+    "INSERT INTO groups (id, workspace_id, user_id, name, description, cover_asset_id) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(id, w.id, user.user_id, cleanText(body.name, 160), cleanText(body.description, 2000), ids[ids.length - 1]).run();
+  const statements = ids.map((assetId, i) => env.DB.prepare(
+    "INSERT INTO group_items (group_id, asset_id, position) VALUES (?, ?, ?)"
+  ).bind(id, assetId, i));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  return json({ success: true, group: await groupPayload(env, w.id, await groupRow(env, w.id, id)) }, 201);
+}
+async function updateGroup(req, env, user, groupId) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const group = await groupRow(env, w.id, groupId);
+  const name = body.name === undefined ? group.name : cleanText(body.name, 160);
+  const description = body.description === undefined ? group.description : cleanText(body.description, 2000);
+  let cover = group.cover_asset_id;
+  if (body.cover_asset_id !== undefined) {
+    const item = await env.DB.prepare(
+      "SELECT asset_id FROM group_items WHERE group_id = ? AND asset_id = ?"
+    ).bind(groupId, String(body.cover_asset_id)).first();
+    if (!item) throw new HttpError(400, "Cover must be an item of this group");
+    cover = item.asset_id;
+  }
+  await env.DB.prepare(
+    "UPDATE groups SET name = ?, description = ?, cover_asset_id = ?, updated_at = datetime('now') WHERE id = ? AND workspace_id = ?"
+  ).bind(name, description, cover, groupId, w.id).run();
+  return json({ success: true, group: await groupPayload(env, w.id, await groupRow(env, w.id, groupId)) });
+}
+async function deleteGroup(env, user, groupId) {
+  const w = await workspaceFor(env, user.user_id);
+  await groupRow(env, w.id, groupId);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM group_items WHERE group_id = ?").bind(groupId),
+    env.DB.prepare("DELETE FROM groups WHERE id = ? AND workspace_id = ?").bind(groupId, w.id)
+  ]);
+  return json({ success: true });
+}
+async function addGroupItems(req, env, user, groupId) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  await groupRow(env, w.id, groupId);
+  const ids = await validateAssetIds(env, w.id, body.asset_ids);
+  await assertUngrouped(env, ids, groupId);
+  const current = await env.DB.prepare(
+    "SELECT asset_id, COALESCE(MAX(position), -1) AS max_pos FROM group_items WHERE group_id = ?"
+  ).bind(groupId).first();
+  const existing = new Set(((await env.DB.prepare(
+    "SELECT asset_id FROM group_items WHERE group_id = ?").bind(groupId).all()).results || []).map(r => r.asset_id));
+  const fresh = ids.filter(id => !existing.has(id));
+  let pos = Number(current?.max_pos ?? -1) + 1;
+  const statements = fresh.map(assetId => env.DB.prepare(
+    "INSERT INTO group_items (group_id, asset_id, position) VALUES (?, ?, ?)"
+  ).bind(groupId, assetId, pos++));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  await env.DB.prepare("UPDATE groups SET updated_at = datetime('now') WHERE id = ?").bind(groupId).run();
+  return json({ success: true, added: fresh.length, group: await groupPayload(env, w.id, await groupRow(env, w.id, groupId)) });
+}
+async function removeGroupItem(env, user, groupId, assetId) {
+  const w = await workspaceFor(env, user.user_id);
+  const group = await groupRow(env, w.id, groupId);
+  const result = await env.DB.prepare(
+    "DELETE FROM group_items WHERE group_id = ? AND asset_id = ?"
+  ).bind(groupId, assetId).run();
+  if (!result.meta?.changes) throw new HttpError(404, "Item not found in this group");
+  const remaining = await env.DB.prepare(
+    "SELECT asset_id FROM group_items WHERE group_id = ? ORDER BY position ASC"
+  ).bind(groupId).all();
+  const left = (remaining.results || []).map(r => r.asset_id);
+  if (left.length === 0) {
+    await env.DB.prepare("DELETE FROM groups WHERE id = ? AND workspace_id = ?").bind(groupId, w.id).run();
+    return json({ success: true, group: null });
+  }
+  const cover = left.includes(group.cover_asset_id) ? group.cover_asset_id : left[left.length - 1];
+  await env.DB.prepare(
+    "UPDATE groups SET cover_asset_id = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(cover, groupId).run();
+  return json({ success: true, group: await groupPayload(env, w.id, await groupRow(env, w.id, groupId)) });
+}
+async function reorderGroup(req, env, user, groupId) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  await groupRow(env, w.id, groupId);
+  const ids = await validateAssetIds(env, w.id, body.asset_ids);
+  const current = ((await env.DB.prepare(
+    "SELECT asset_id FROM group_items WHERE group_id = ?").bind(groupId).all()).results || []).map(r => r.asset_id);
+  if (ids.length !== current.length || ids.some(id => !current.includes(id))) {
+    throw new HttpError(400, "Order must list every item of this group exactly once");
+  }
+  const statements = ids.map((assetId, i) => env.DB.prepare(
+    "UPDATE group_items SET position = ? WHERE group_id = ? AND asset_id = ?"
+  ).bind(i, groupId, assetId));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  await env.DB.prepare("UPDATE groups SET updated_at = datetime('now') WHERE id = ?").bind(groupId).run();
+  return json({ success: true, group: await groupPayload(env, w.id, await groupRow(env, w.id, groupId)) });
+}
+
+/* ---------- links de aprovacao (snapshot, token com hash) ---------- */
+const SHARE_MAX_ITEMS = 5000;
+async function resolveShareItems(env, workspaceId, body) {
+  const type = body.source_type;
+  if (type === "selection") {
+    const ids = await validateAssetIds(env, workspaceId, body.asset_ids, { min: 1, max: 1000 });
+    return { type, label: cleanText(body.source_label, 200) || "Seleção", ids };
+  }
+  if (type === "group") {
+    const group = await groupRow(env, workspaceId, String(body.group_id || ""));
+    const rows = await env.DB.prepare(
+      "SELECT asset_id FROM group_items WHERE group_id = ? ORDER BY position ASC, created_at ASC LIMIT ?"
+    ).bind(group.id, SHARE_MAX_ITEMS).all();
+    const ids = (rows.results || []).map(r => r.asset_id);
+    if (!ids.length) throw new HttpError(400, "Group has no items to share");
+    return { type, label: group.name || "Grupo sem nome", ids };
+  }
+  if (type === "collection") {
+    const label = cleanText(body.collection, 300);
+    const parts = label.split(" / ");
+    if (parts.length !== 2 || !parts[0] || !parts[1]) throw new HttpError(400, "collection must look like Area / Collection");
+    const like = "%/" + parts[0].replace(/[%_\\]/g, "\\$&") + "/" + parts[1].replace(/[%_\\]/g, "\\$&") + "/%";
+    const rows = await env.DB.prepare(`
+      SELECT a.id FROM assets a JOIN galleries g ON g.id = a.gallery_id
+      WHERE g.workspace_id = ? AND a.path LIKE ? ESCAPE '\\'
+      ORDER BY a.path COLLATE NOCASE LIMIT ?
+    `).bind(workspaceId, like, SHARE_MAX_ITEMS).all();
+    const ids = (rows.results || []).map(r => r.id);
+    if (!ids.length) throw new HttpError(404, "Collection not found or empty");
+    return { type, label, ids };
+  }
+  throw new HttpError(400, "source_type must be selection, group or collection");
+}
+async function createShare(req, env, user) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const { type, label, ids } = await resolveShareItems(env, w.id, body);
+  let expiresAt = null;
+  if (body.expires_in_days !== undefined && body.expires_in_days !== null && body.expires_in_days !== 0) {
+    const days = Number(body.expires_in_days);
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw new HttpError(400, "expires_in_days must be 1 to 365");
+    expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+  }
+  const publicToken = token(32);
+  const id = token(16);
+  await env.DB.prepare(`
+    INSERT INTO shares (id, workspace_id, user_id, token_hash, title, source_type, source_label, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(id, w.id, user.user_id, await digest(publicToken),
+    cleanText(body.title, 200) || label, type, label, expiresAt).run();
+  const statements = ids.map((assetId, i) => env.DB.prepare(
+    "INSERT INTO share_items (share_id, asset_id, position) VALUES (?, ?, ?)"
+  ).bind(id, assetId, i));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  return json({
+    success: true,
+    share: { id, title: cleanText(body.title, 200) || label, source_type: type, source_label: label,
+      item_count: ids.length, expires_at: expiresAt, snapshot: true },
+    token: publicToken,
+    url: env.APP_URL + "?share=" + publicToken
+  }, 201);
+}
+async function shareSummary(env, share) {
+  const counts = await env.DB.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM share_items WHERE share_id = ?) AS item_count,
+      SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
+      SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+      SUM(CASE WHEN comment <> '' THEN 1 ELSE 0 END) AS comments,
+      COUNT(DISTINCT reviewer_id) AS reviewers
+    FROM share_feedback WHERE share_id = ?
+  `).bind(share.id, share.id).first();
+  return { ...share, item_count: counts?.item_count || 0, approved: counts?.approved || 0,
+    rejected: counts?.rejected || 0, comments: counts?.comments || 0, reviewers: counts?.reviewers || 0 };
+}
+async function listShares(env, user) {
+  const w = await workspaceFor(env, user.user_id);
+  const rows = await env.DB.prepare(`
+    SELECT id, title, source_type, source_label, created_at, expires_at, revoked_at
+    FROM shares WHERE workspace_id = ? ORDER BY created_at DESC
+  `).bind(w.id).all();
+  const shares = [];
+  for (const share of rows.results || []) shares.push(await shareSummary(env, share));
+  return json({ shares });
+}
+async function shareFeedback(env, user, shareId) {
+  const w = await workspaceFor(env, user.user_id);
+  const share = await env.DB.prepare(`
+    SELECT id, title, source_type, source_label, created_at, expires_at, revoked_at
+    FROM shares WHERE id = ? AND workspace_id = ?
+  `).bind(shareId, w.id).first();
+  if (!share) throw new HttpError(404, "Share not found");
+  const rows = await env.DB.prepare(`
+    SELECT f.asset_id, a.filename, f.reviewer_id, f.reviewer_name, f.status, f.comment, f.updated_at
+    FROM share_feedback f JOIN assets a ON a.id = f.asset_id
+    WHERE f.share_id = ? ORDER BY f.updated_at DESC LIMIT 5000
+  `).bind(shareId).all();
+  return json({ share: await shareSummary(env, share), feedback: rows.results || [] });
+}
+async function revokeShare(env, user, shareId) {
+  const w = await workspaceFor(env, user.user_id);
+  const result = await env.DB.prepare(
+    "UPDATE shares SET revoked_at = datetime('now') WHERE id = ? AND workspace_id = ? AND revoked_at IS NULL"
+  ).bind(shareId, w.id).run();
+  if (!result.meta?.changes) throw new HttpError(404, "Share not found or already revoked");
+  return json({ success: true, revoked: true });
+}
+async function publicShare(env, publicToken) {
+  if (!/^[a-f0-9]{64}$/.test(publicToken || "")) throw new HttpError(404, "Link inválido.");
+  const share = await env.DB.prepare(
+    "SELECT id, title, source_label, expires_at, revoked_at FROM shares WHERE token_hash = ?"
+  ).bind(await digest(publicToken)).first();
+  if (!share) throw new HttpError(404, "Link inválido.");
+  if (share.revoked_at) throw new HttpError(410, "Este link foi revogado por quem compartilhou.");
+  if (share.expires_at && Date.parse(share.expires_at) <= Date.now()) throw new HttpError(410, "Este link expirou.");
+  return share;
+}
+async function getPublicShare(req, env, publicToken) {
+  checkOrigin(req, env);
+  const share = await publicShare(env, publicToken);
+  const rows = await env.DB.prepare(`
+    SELECT a.id, a.provider_file_id, a.filename, a.thumbnail_url, a.width, a.height,
+      a.mime_type, a.size_bytes
+    FROM share_items si JOIN assets a ON a.id = si.asset_id
+    WHERE si.share_id = ? ORDER BY si.position ASC LIMIT ?
+  `).bind(share.id, SHARE_MAX_ITEMS).all();
+  const reviewerId = cleanText(new URL(req.url).searchParams.get("reviewer_id"), 64);
+  let mine = [];
+  if (reviewerId) {
+    const fb = await env.DB.prepare(
+      "SELECT asset_id, status, comment, reviewer_name FROM share_feedback WHERE share_id = ? AND reviewer_id = ?"
+    ).bind(share.id, reviewerId).all();
+    mine = fb.results || [];
+  }
+  return json({ share: { title: share.title, source_label: share.source_label, expires_at: share.expires_at },
+    items: rows.results || [], my_feedback: mine });
+}
+async function postPublicFeedback(req, env, publicToken) {
+  checkOrigin(req, env);
+  const share = await publicShare(env, publicToken);
+  const body = await req.json().catch(() => ({}));
+  const assetId = typeof body.asset_id === "string" ? body.asset_id : "";
+  const status = body.status === undefined ? "none" : body.status;
+  const comment = cleanText(body.comment, 1000);
+  const reviewerName = cleanText(body.reviewer_name, 80);
+  const reviewerId = cleanText(body.reviewer_id, 64);
+  if (!assetId || assetId.length > 128) throw new HttpError(400, "asset_id required");
+  if (!["none", "approved", "rejected"].includes(status)) throw new HttpError(400, "status must be none, approved or rejected");
+  if (!reviewerId) throw new HttpError(400, "reviewer_id required");
+  const item = await env.DB.prepare(
+    "SELECT asset_id FROM share_items WHERE share_id = ? AND asset_id = ?"
+  ).bind(share.id, assetId).first();
+  if (!item) throw new HttpError(404, "Item is not part of this link");
+  if (status === "none" && !comment) {
+    await env.DB.prepare("DELETE FROM share_feedback WHERE share_id = ? AND asset_id = ? AND reviewer_id = ?")
+      .bind(share.id, assetId, reviewerId).run();
+    return json({ success: true, asset_id: assetId, status, comment });
+  }
+  await env.DB.prepare(`
+    INSERT INTO share_feedback (id, share_id, asset_id, reviewer_id, reviewer_name, status, comment)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(share_id, asset_id, reviewer_id) DO UPDATE SET
+      reviewer_name = excluded.reviewer_name, status = excluded.status,
+      comment = excluded.comment, updated_at = datetime('now')
+  `).bind(token(16), share.id, assetId, reviewerId, reviewerName, status, comment).run();
+  return json({ success: true, asset_id: assetId, status, comment });
+}
+
+
+/* ---------- decisoes de duplicatas (so no D1, Drive somente leitura) ---------- */
+async function listDuplicateDecisions(env, user) {
+  const w = await workspaceFor(env, user.user_id);
+  let rows;
+  try {
+    rows = await env.DB.prepare(
+      "SELECT md5_checksum, keep_asset_id, status, updated_at FROM duplicate_decisions WHERE workspace_id = ?"
+    ).bind(w.id).all();
+  } catch (error) {
+    // Tabela pode nascer depois da cota diaria do D1; nao quebra a tela.
+    console.error("Bruma duplicate decisions deferred:", error);
+    return json({ decisions: [], deferred: true });
+  }
+  return json({ decisions: rows.results || [] });
+}
+async function putDuplicateDecision(req, env, user, md5) {
+  const body = await req.json().catch(() => ({}));
+  const status = body.status === "skipped" ? "skipped" : "decided";
+  if (!/^[a-f0-9]{16,64}$/i.test(md5)) throw new HttpError(400, "md5 invalido");
+  const w = await workspaceFor(env, user.user_id);
+  let keepId = null;
+  if (status === "decided") {
+    keepId = String(body.keep_asset_id || "");
+    const asset = await env.DB.prepare(`
+      SELECT a.id FROM assets a JOIN galleries g ON g.id = a.gallery_id
+      WHERE a.id = ? AND g.workspace_id = ? AND a.md5_checksum = ?
+    `).bind(keepId, w.id, md5).first();
+    if (!asset) throw new HttpError(400, "A copia escolhida nao pertence a este grupo de duplicatas");
+  }
+  try {
+    await env.DB.prepare(`
+      INSERT INTO duplicate_decisions (id, workspace_id, user_id, md5_checksum, keep_asset_id, status)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(workspace_id, md5_checksum) DO UPDATE SET
+        user_id = excluded.user_id, keep_asset_id = excluded.keep_asset_id,
+        status = excluded.status, updated_at = datetime('now')
+    `).bind(token(16), w.id, user.user_id, md5, keepId, status).run();
+  } catch (error) {
+    console.error("Bruma duplicate decision write deferred:", error);
+    throw new HttpError(503, "O banco atingiu a cota diaria de escrita. A decisao ficou neste navegador e sincroniza depois das 21h de Brasilia.");
+  }
+  return json({ success: true, md5_checksum: md5, keep_asset_id: keepId, status });
+}
+async function deleteDuplicateDecision(env, user, md5) {
+  const w = await workspaceFor(env, user.user_id);
+  try {
+    await env.DB.prepare(
+      "DELETE FROM duplicate_decisions WHERE workspace_id = ? AND md5_checksum = ?"
+    ).bind(w.id, md5).run();
+  } catch (error) {
+    console.error("Bruma duplicate decision delete deferred:", error);
+    throw new HttpError(503, "O banco atingiu a cota diaria de escrita. Tente desfazer depois das 21h de Brasilia.");
+  }
+  return json({ success: true, md5_checksum: md5 });
+}
+
+
 async function route(req, env) {
   const u = new URL(req.url);
   if (req.method === "OPTIONS") {
@@ -336,7 +873,7 @@ async function route(req, env) {
     try {
       const result = await env.DB.prepare("SELECT 1 AS ok").first();
       if (result?.ok !== 1) throw new Error("D1 health query returned an unexpected result");
-      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v1", build: "bruma-cloudflare-migration-20261030-a" });
+      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v5", build: "bruma-duplicatas-20261221" });
     } catch (error) {
       console.error("Bruma D1 health check failed:", error);
       return json({ app: "Bruma API", status: "degraded", database: "unavailable" }, 503);
@@ -357,6 +894,10 @@ async function route(req, env) {
     }
   }
   if (u.pathname === "/auth/exchange" && req.method === "POST") return exchange(req, env);
+  const publicFeedback = u.pathname.match(/^\/api\/public\/shares\/([^/]+)\/feedback$/);
+  if (publicFeedback && req.method === "POST") return postPublicFeedback(req, env, decodeURIComponent(publicFeedback[1]));
+  const publicGet = u.pathname.match(/^\/api\/public\/shares\/([^/]+)$/);
+  if (publicGet && req.method === "GET") return getPublicShare(req, env, decodeURIComponent(publicGet[1]));
   const { user, bearer } = await auth(req, env);
   if (u.pathname === "/auth/me" && req.method === "GET") return json({ user });
   if (u.pathname === "/auth/logout" && req.method === "POST") {
@@ -364,7 +905,32 @@ async function route(req, env) {
     return json({ success: true });
   }
   if (u.pathname === "/api/galleries" && req.method === "GET") return listGalleries(env, user);
+  if (u.pathname === "/api/assets" && req.method === "GET") return listAllAssets(req, env, user);
+  if (u.pathname === "/api/annotations" && req.method === "GET") return listAnnotations(env, user);
+  const annotation = u.pathname.match(/^\/api\/annotations\/([^/]+)$/);
+  if (annotation && req.method === "PUT") return putAnnotation(req, env, user, decodeURIComponent(annotation[1]));
   if (u.pathname === "/api/sync" && req.method === "POST") return sync(req, env, user);
+  if (u.pathname === "/api/groups" && req.method === "GET") return listGroups(env, user);
+  if (u.pathname === "/api/groups" && req.method === "POST") return createGroup(req, env, user);
+  const groupOrder = u.pathname.match(/^\/api\/groups\/([^/]+)\/order$/);
+  if (groupOrder && req.method === "PUT") return reorderGroup(req, env, user, decodeURIComponent(groupOrder[1]));
+  const groupItems = u.pathname.match(/^\/api\/groups\/([^/]+)\/items$/);
+  if (groupItems && req.method === "POST") return addGroupItems(req, env, user, decodeURIComponent(groupItems[1]));
+  const groupItem = u.pathname.match(/^\/api\/groups\/([^/]+)\/items\/([^/]+)$/);
+  if (groupItem && req.method === "DELETE") return removeGroupItem(env, user, decodeURIComponent(groupItem[1]), decodeURIComponent(groupItem[2]));
+  const group = u.pathname.match(/^\/api\/groups\/([^/]+)$/);
+  if (group && req.method === "PUT") return updateGroup(req, env, user, decodeURIComponent(group[1]));
+  if (group && req.method === "DELETE") return deleteGroup(env, user, decodeURIComponent(group[1]));
+  if (u.pathname === "/api/duplicates/decisions" && req.method === "GET") return listDuplicateDecisions(env, user);
+  const dupDecision = u.pathname.match(/^\/api\/duplicates\/decisions\/([^/]+)$/);
+  if (dupDecision && req.method === "PUT") return putDuplicateDecision(req, env, user, decodeURIComponent(dupDecision[1]));
+  if (dupDecision && req.method === "DELETE") return deleteDuplicateDecision(env, user, decodeURIComponent(dupDecision[1]));
+  if (u.pathname === "/api/shares" && req.method === "GET") return listShares(env, user);
+  if (u.pathname === "/api/shares" && req.method === "POST") return createShare(req, env, user);
+  const shareFb = u.pathname.match(/^\/api\/shares\/([^/]+)\/feedback$/);
+  if (shareFb && req.method === "GET") return shareFeedback(env, user, decodeURIComponent(shareFb[1]));
+  const shareOne = u.pathname.match(/^\/api\/shares\/([^/]+)$/);
+  if (shareOne && req.method === "DELETE") return revokeShare(env, user, decodeURIComponent(shareOne[1]));
   const assets = u.pathname.match(/^\/api\/galleries\/([^/]+)\/assets$/);
   if (assets && req.method === "GET") return listAssets(env, user, decodeURIComponent(assets[1]));
   const del = u.pathname.match(/^\/api\/galleries\/([^/]+)$/);
@@ -375,6 +941,7 @@ export default {
   async fetch(req, env) {
     try {
       requireConfig(env);
+      await ensureSchema(env);
       return await route(req, env);
     } catch (e) {
       console.error("Bruma API error:", e);

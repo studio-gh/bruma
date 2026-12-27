@@ -3,98 +3,1645 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bruma: painel de sincronização</title>
+<title>Bruma: seus arquivos na nuvem, bonitos</title>
+<meta name="description" content="Bruma: galeria achatada dos seus arquivos do Google Drive, com estrelas, favoritos e aprovação. Ferramenta pessoal do Studio GH.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
-:root{--sky-top:#4A8FD6;--sky-mid:#8FC1EA;--sky-bottom:#EEF6FC;--ink:#233240;--ink-soft:#5C7286;--blue-deep:#2E6CA8;--line:#D7E6F2;--glass:rgba(255,255,255,.78)}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;color:var(--ink);font-family:'DM Sans',system-ui,sans-serif;line-height:1.55;background:linear-gradient(180deg,var(--sky-top),var(--sky-mid) 40%,var(--sky-bottom))}
-.wrap{max-width:760px;margin:0 auto;padding:48px 20px 80px}.kicker{color:#fff;font-weight:700;font-size:12px;letter-spacing:.14em;text-transform:uppercase;text-shadow:0 1px 6px #0003}
-h1{font-family:'Fraunces',serif;color:#fff;font-size:30px;margin:8px 0 28px;text-shadow:0 2px 12px #00285030}h2{font-size:17px;margin:0 0 12px}
-.card{background:var(--glass);border:1px solid #ffffffcc;border-radius:18px;padding:22px;margin-bottom:16px;box-shadow:0 14px 34px -22px #00285059}.card p{margin:0 0 14px;color:var(--ink-soft);font-size:14px}
-button{background:var(--blue-deep);color:white;border:0;border-radius:999px;padding:11px 20px;font-weight:700;cursor:pointer;font-size:14px}button:disabled{opacity:.5;cursor:wait}
-input{border:1px solid var(--line);background:white;border-radius:9px;padding:11px 13px;font-size:14px;font-family:inherit;color:var(--ink);min-width:0;flex:1}.row{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
-.session-row{display:flex;justify-content:space-between;align-items:center;gap:12px}#user-info{color:var(--ink);font-weight:700;font-size:14px}
-.logout-btn{background:#ffffff99;color:var(--ink-soft);border:1px solid #5c728640;padding:7px 14px;font-size:12px}
-.log{background:#ffffff99;border:1px solid #ffffffcc;border-radius:14px;padding:14px;font-size:12px;color:var(--ink-soft);white-space:pre-wrap;max-height:200px;overflow:auto;font-family:ui-monospace,monospace}
-.hidden{display:none!important}#sync-status{font-size:13px;color:var(--ink-soft);margin:0 0 12px;min-height:18px}
-.progress-wrap{margin:0 0 18px}.progress-track{width:100%;height:8px;background:#ffffffa6;border:1px solid #ffffffcc;border-radius:99px;overflow:hidden}.progress-bar{height:100%;width:0;background:var(--blue-deep);border-radius:99px;transition:width .2s}
-.progress-meta{display:flex;justify-content:space-between;gap:12px;margin-top:6px;font-size:12px;color:var(--ink-soft)}
-.gallery-list{display:grid;gap:9px;margin-top:12px}.gallery-item{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#ffffff70}
-.gallery-item strong{display:block;font-size:13px}.gallery-item small{display:block;color:var(--ink-soft);font-size:11px}.gallery-actions{display:flex;gap:7px;flex-shrink:0}
-.secondary{background:#ffffffa8;color:var(--blue-deep);border:1px solid var(--line);padding:7px 12px;font-size:12px}.remove-btn{background:transparent;border:1px solid #c8505080;color:#b84c4c;padding:7px 12px;font-size:12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:9px;margin-top:14px}.asset{min-width:0}.asset img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:var(--line);border:1px solid #ffffffcc}.asset small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);font-size:11px;margin-top:4px}
-.empty-note{font-size:13px;color:var(--ink-soft)}@media(max-width:520px){.wrap{padding:32px 14px 56px}.card{padding:18px}.row button{width:100%}.gallery-actions button{padding:7px 9px}}
+  :root{
+    --sky-top:#4A8FD6; --sky-mid:#8FC1EA; --sky-bottom:#EEF6FC;
+    --ink:#233240; --ink-soft:#5C7286; --blue-deep:#2E6CA8;
+    --line:#D7E6F2; --glass:rgba(255,255,255,.78); --glass-soft:rgba(255,255,255,.55);
+    --ok:#2E7D5B; --warn:#B07A1E; --bad:#B84C4C; --star:#E8A33D;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; min-height:100vh; color:var(--ink); font-family:'DM Sans',system-ui,sans-serif; line-height:1.55;
+    background:linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 340px, var(--sky-bottom) 720px);}
+  .wrap{max-width:1180px; margin:0 auto; padding:40px 18px 90px;}
+  .kicker{color:#fff; font-weight:700; font-size:12px; letter-spacing:.14em; text-transform:uppercase; text-shadow:0 1px 6px rgba(0,0,0,.15);}
+  h1{font-family:'Fraunces',serif; font-weight:700; color:#fff; font-size:clamp(28px,5vw,42px); margin:6px 0 4px; text-shadow:0 2px 12px rgba(0,40,80,.18);}
+  .tagline{color:rgba(255,255,255,.92); margin:0 0 26px; font-size:15px;}
+  h2{font-family:'Fraunces',serif; font-size:22px; margin:0 0 10px;}
+  h3{font-size:15px; margin:0 0 6px;}
+  .card{min-width:0; overflow:hidden; background:var(--glass); border:1px solid rgba(255,255,255,.85); border-radius:18px; padding:22px; margin-bottom:16px;
+    box-shadow:0 14px 34px -22px rgba(0,40,80,.35); backdrop-filter:blur(8px);}
+  .card p{margin:0 0 12px; color:var(--ink-soft); font-size:14px;}
+  .hidden{display:none !important;}
+  button{background:var(--blue-deep); color:#fff; border:none; border-radius:999px; padding:10px 20px; font-weight:700; cursor:pointer; font-size:14px; font-family:inherit;}
+  button:disabled{opacity:.5; cursor:default;}
+  button.ghost{background:var(--glass-soft); color:var(--ink-soft); border:1px solid rgba(92,114,134,.3);}
+  button.small{padding:6px 14px; font-size:12px;}
+  input,select{min-width:0; max-width:100%; border:1px solid var(--line); background:#fff; border-radius:10px; padding:9px 12px; font-size:14px; font-family:inherit; color:var(--ink);}
+  .row{display:flex; gap:10px; align-items:center; flex-wrap:wrap;}
+  .note{font-size:13px; color:var(--ink-soft);}
+  .banner{border-radius:14px; padding:12px 16px; font-size:13px; margin-bottom:14px; background:rgba(255,244,214,.9); border:1px solid rgba(176,122,30,.35); color:#6B4E12;}
+  .banner.error{background:rgba(252,232,232,.92); border-color:rgba(184,76,76,.35); color:#7A2E2E;}
+  .banner.ok{background:rgba(226,244,236,.92); border-color:rgba(46,125,91,.35); color:#1E5740;}
+  .session-row{display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;}
+  #user-info{font-weight:700; font-size:14px; margin:0;}
+  .tabs{display:flex; gap:8px; flex-wrap:wrap; margin:18px 0 14px;}
+  .tabs button{background:var(--glass-soft); color:var(--ink-soft); border:1px solid rgba(255,255,255,.85);}
+  .tabs button.active{background:var(--blue-deep); color:#fff;}
+  .toolbar{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:10px; margin-bottom:12px; min-width:0;}
+  .toolbar>*{min-width:0; width:100%;}
+  .toolbar input[type=search]{grid-column:span 2;}
+  @media (max-width:520px){ .toolbar input[type=search]{grid-column:span 1;} }
+  @media (max-width:820px){ .toolbar{grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));} }
+  .counters{display:flex; gap:14px; flex-wrap:wrap; font-size:13px; color:var(--ink-soft); margin-bottom:14px;}
+  .counters b{color:var(--ink);}
+  .grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(min(168px,100%),1fr)); gap:14px;}
+  @media (max-width:520px){ .grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); gap:10px;} }
+  .asset{background:var(--glass); border:1px solid rgba(255,255,255,.85); border-radius:16px; overflow:hidden; box-shadow:0 10px 26px -20px rgba(0,40,80,.4);}
+  .thumb{position:relative; aspect-ratio:1; background:linear-gradient(160deg,#DCECF8,#F4FAFE); cursor:pointer; display:flex; align-items:center; justify-content:center; padding:12px; text-align:center;}
+  .thumb img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover;}
+  .thumb .fallback{font-size:12px; color:var(--ink-soft); word-break:break-word;}
+  .badge{position:absolute; top:8px; left:8px; background:rgba(35,50,64,.72); color:#fff; font-size:11px; font-weight:700; border-radius:999px; padding:2px 9px; z-index:2;}
+  .badge.approved{background:var(--ok);} .badge.rejected{background:var(--bad);}
+  .asset-body{padding:10px 12px 12px;}
+  .asset-name{font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .asset-path{font-size:11px; color:var(--ink-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:8px;}
+  .stars{display:flex; gap:1px; margin-bottom:8px;}
+  .stars button{background:none; border:none; min-width:32px; min-height:36px; padding:2px; font-size:17px; line-height:1; color:#C4D6E6; cursor:pointer;}
+  .stars button.on{color:var(--star);}
+  .actions{display:flex; gap:6px; flex-wrap:wrap;}
+  .actions button{flex:1 1 auto; min-width:fit-content; min-height:44px; padding:10px 8px; font-size:12px; line-height:1.2; white-space:nowrap; border-radius:999px; background:var(--glass-soft); color:var(--ink-soft); border:1px solid var(--line);}
+  .actions button.on-fav{background:#FFF1D6; color:#8A5A12; border-color:#EFD3A0;}
+  .actions button.on-ok{background:#E2F4EC; color:var(--ok); border-color:#BFE3D2;}
+  .actions button.on-bad{background:#FCE8E8; color:var(--bad); border-color:#F0C4C4;}
+  .progress-track{width:100%; height:8px; background:rgba(255,255,255,.65); border:1px solid rgba(255,255,255,.85); border-radius:999px; overflow:hidden;}
+  .progress-bar{height:100%; width:0%; background:var(--blue-deep); border-radius:999px; transition:width .2s ease;}
+  .log{background:rgba(255,255,255,.6); border:1px solid rgba(255,255,255,.85); border-radius:14px; padding:14px; font-size:12px; color:var(--ink-soft);
+    white-space:pre-wrap; max-height:200px; overflow:auto; font-family:ui-monospace,monospace; margin-top:14px;}
+  .health-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:14px; margin-bottom:16px;}
+  .health-card{background:var(--glass); border:1px solid rgba(255,255,255,.85); border-radius:16px; padding:18px;}
+  .health-card .big{font-family:'Fraunces',serif; font-size:28px; font-weight:700; margin:2px 0;}
+  .dot{display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:7px; vertical-align:1px;}
+  .dot.ok{background:var(--ok);} .dot.warn{background:var(--warn);} .dot.bad{background:var(--bad);}
+  table{display:block; overflow-x:auto; width:100%; border-collapse:collapse; font-size:13px;}
+  td,th{padding:8px 6px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top;}
+  .modal-back{position:fixed; inset:0; background:rgba(24,42,60,.55); backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; padding:16px; z-index:50;}
+  .modal{background:#F7FBFE; border-radius:20px; max-width:860px; width:100%; max-height:92vh; overflow:auto; padding:20px;}
+  .modal img.big{width:100%; max-height:56vh; object-fit:contain; background:#EAF3FA; border-radius:14px;}
+  .modal .stars button{font-size:26px;}
+  .triage-img{width:100%; max-height:52vh; object-fit:contain; background:#EAF3FA; border-radius:14px;}
+  .triage-actions{display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:10px; margin-top:14px;}
+  @media (max-width:560px){ .triage-actions{grid-template-columns:1fr 1fr;} }
+  .triage-actions button{padding:16px 0; font-size:15px;}
+  a{color:var(--blue-deep);}
+  .asset.selected{outline:3px solid var(--blue-deep); outline-offset:-3px;}
+  .select-toggle{position:absolute; top:8px; right:8px; z-index:3; min-width:44px; min-height:44px; padding:8px 10px; font-size:12px;
+    background:rgba(255,255,255,.88); color:var(--ink-soft); border:1px solid var(--line);}
+  .select-toggle.on{background:var(--blue-deep); color:#fff;}
+  .badge.group{left:auto; right:60px; background:var(--blue-deep);}
+  .selection-bar{position:sticky; top:10px; z-index:20; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+    background:rgba(247,251,254,.95); border:1px solid var(--line); border-radius:14px; padding:10px 12px; margin-bottom:14px;
+    box-shadow:0 12px 28px -18px rgba(0,40,80,.45);}
+  .selection-bar input{flex:1 1 180px;}
+  .selection-bar button{min-height:44px;}
+  .modal.wide{max-width:1120px;}
+  .modal-layout{display:grid; grid-template-columns:minmax(0,1fr) 350px; gap:20px; align-items:start;}
+  @media (max-width:860px){ .modal-layout{grid-template-columns:minmax(0,1fr);} }
+  .group-panel{background:rgba(255,255,255,.72); border:1px solid var(--line); border-radius:16px; padding:14px; min-width:0;}
+  .group-panel h3{font-family:'Fraunces',serif; font-size:18px;}
+  .group-panel input,.group-panel textarea{width:100%; margin-bottom:8px;}
+  .group-panel textarea{border:1px solid var(--line); background:#fff; border-radius:10px; padding:9px 12px; font:inherit; font-size:14px; resize:vertical;}
+  .group-item{display:flex; gap:10px; align-items:center; width:100%; text-align:left; background:#fff; color:var(--ink);
+    border:1px solid var(--line); border-radius:12px; padding:8px; margin-bottom:8px; font-weight:400;}
+  .group-item.active{border-color:var(--blue-deep); background:#EAF3FA;}
+  .group-item img{width:52px; height:52px; object-fit:cover; border-radius:8px; flex:0 0 auto; background:#EAF3FA;}
+  .group-item .meta{min-width:0; flex:1;}
+  .group-item .name{font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .group-item .sub{font-size:11px; color:var(--ink-soft);}
+  .group-item .tools{display:flex; flex-direction:column; gap:2px;}
+  .group-item .tools button{min-width:36px; min-height:30px; padding:2px 6px; font-size:12px; background:var(--glass-soft); color:var(--ink-soft); border:1px solid var(--line);}
+  .compare-grid{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px;}
+  @media (max-width:560px){ .compare-grid{grid-template-columns:minmax(0,1fr);} }
+  .compare-grid figure{margin:0; min-width:0;}
+  .compare-grid img{width:100%; max-height:44vh; object-fit:contain; background:#EAF3FA; border-radius:12px;}
+  .compare-grid figcaption{font-size:12px; color:var(--ink-soft); word-break:break-word;}
+  .add-results button{display:block; width:100%; text-align:left; margin-bottom:6px; min-height:44px;
+    background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:400; font-size:13px;}
+
+  .dup-group{border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px; background:rgba(255,255,255,.65); min-width:0;}
+  .dup-head{display:grid; grid-template-columns:180px minmax(0,1fr); gap:16px; align-items:start; margin-bottom:12px;}
+  @media (max-width:560px){ .dup-head{grid-template-columns:minmax(0,1fr);} }
+  .dup-hero{position:relative; aspect-ratio:4/3; border-radius:14px; overflow:hidden; background:linear-gradient(160deg,#DCECF8,#F4FAFE);
+    display:flex; align-items:center; justify-content:center; padding:14px; text-align:center; cursor:pointer;}
+  .dup-hero img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover;}
+  .dup-hero .fallback{font-size:13px; font-weight:700; color:var(--ink-soft); word-break:break-word;}
+  .dup-copies{display:grid; grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr)); gap:10px;}
+  .dup-copy{border:1px solid var(--line); border-radius:14px; padding:10px; background:#fff; min-width:0;}
+  .dup-copy.keep{border-color:var(--ok); background:#EFF8F3;}
+  .dup-copy.marked{border-color:var(--bad); background:#FDF1F1;}
+  .dup-copy .thumb{aspect-ratio:16/10; border-radius:10px; margin-bottom:8px;}
+  .dup-copy .where{font-size:13px; font-weight:700; word-break:break-word;}
+  .dup-copy .path{font-size:11px; color:var(--ink-soft); word-break:break-all; margin:2px 0 6px;}
+  .dup-copy .meta{font-size:12px; color:var(--ink-soft); margin-bottom:8px;}
+  .dup-tag{display:inline-block; font-size:11px; font-weight:700; border-radius:999px; padding:2px 9px; margin-bottom:6px; background:#EAF3FA; color:var(--blue-deep);}
+  .dup-tag.keep{background:#E2F4EC; color:var(--ok);} .dup-tag.marked{background:#FCE8E8; color:var(--bad);}
+  .dup-actions{display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;}
+  .dup-actions button{min-height:44px;}
+  .queue-box{background:#FFF8E8; border:1px solid rgba(176,122,30,.4); border-radius:16px; padding:16px; margin-bottom:16px;}
+  .footer{font-size:12px; color:var(--ink-soft); margin-top:26px;}
+  textarea{border:1px solid var(--line); background:#fff; border-radius:10px; padding:9px 12px; font:inherit; font-size:14px; color:var(--ink); width:100%; resize:vertical;}
+  .share-link-box{display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:#EAF3FA; border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:10px 0;}
+  .share-link-box input{flex:1 1 260px;}
+  .share-row{border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:10px; background:rgba(255,255,255,.65); min-width:0;}
+  .feedback-list{font-size:13px; color:var(--ink-soft); margin-top:10px;}
+  .feedback-list div{padding:6px 0; border-bottom:1px solid var(--line); word-break:break-word;}
 </style>
 </head>
 <body>
-<main class="wrap">
-<div class="kicker">Bruma</div><h1>Painel de sincronização</h1>
-<section class="card" id="login-section"><p>Entre com sua conta Google para conectar o Drive.</p><button id="login-btn" type="button">Entrar com Google</button><p id="login-status" role="status" aria-live="polite" style="margin:12px 0 0;white-space:pre-wrap"></p></section>
-<section class="card hidden" id="app-section">
-<div class="session-row"><p id="user-info"></p><button id="logout-btn" class="logout-btn" type="button">Sair</button></div>
-<h2>Sincronizar uma pasta</h2><div class="row"><input id="folder-id" autocomplete="off" placeholder="ID da pasta do Google Drive" aria-label="ID da pasta do Google Drive"><button id="sync-btn" type="button">Sincronizar pasta</button></div>
-<div id="sync-status" class="hidden" role="status" aria-live="polite"></div>
-<div id="sync-progress" class="progress-wrap hidden" aria-live="polite"><div class="progress-track"><div id="sync-progress-bar" class="progress-bar"></div></div><div class="progress-meta"><span id="sync-progress-label">Preparando sincronização...</span><span id="sync-progress-count">0%</span></div></div>
-<h2>Suas galerias</h2><div id="gallery-list" class="gallery-list"><p class="empty-note">Carregando galerias...</p></div><h2 style="margin-top:22px">Arquivos</h2><div class="grid" id="asset-grid"></div>
-</section>
-<div class="log" id="log" role="log" aria-live="polite">Bruma conectado à nova infraestrutura Cloudflare.</div>
-</main>
+<div class="wrap">
+  <div class="kicker">Bruma · Studio GH</div>
+  <h1>Seus arquivos na nuvem, bonitos.</h1>
+  <p class="tagline">Todas as imagens das suas pastas e subpastas numa visão única, sem entrar em subpasta nenhuma.</p>
+
+  <div id="global-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+  <section id="public-section" class="hidden">
+    <div class="card">
+      <h2 id="public-title">Galeria compartilhada</h2>
+      <p id="public-subtitle"></p>
+      <p class="note">Você não precisa de conta. Aprove, rejeite ou comente cada item, o retorno vai direto pra quem compartilhou. Quem tem este link vê as miniaturas destes itens.</p>
+      <div class="row">
+        <input id="public-name" type="text" maxlength="80" placeholder="Seu nome, opcional" style="flex:1 1 220px;">
+        <span class="note" id="public-progress"></span>
+      </div>
+      <div class="progress-track" style="margin-top:12px;"><div class="progress-bar" id="public-bar"></div></div>
+      <p id="public-thanks" class="hidden" style="margin-top:12px;"><b>Obrigado.</b> Você avaliou todos os itens, pode fechar esta página.</p>
+    </div>
+    <div class="card"><div class="grid" id="public-grid"></div></div>
+  </section>
+
+  <section class="card" id="login-section">
+    <h2>Entrar</h2>
+    <p>O Bruma é uma ferramenta pessoal. O acesso é com a sua conta Google, a mesma do Drive, em modo somente leitura: ele mostra e avalia, não move nem apaga nada.</p>
+    <p class="note">O app do Google está em modo de teste, então só contas cadastradas como testadoras conseguem entrar.</p>
+    <button id="login-btn" type="button">Entrar com Google</button>
+    <p id="login-status" role="status" aria-live="polite" style="margin:12px 0 0; white-space:pre-wrap;"></p>
+  </section>
+
+  <main id="app-section" class="hidden">
+    <div class="card">
+      <div class="session-row">
+        <p id="user-info"></p>
+        <div class="row">
+          <button id="export-btn" class="ghost small" type="button">Exportar decisões</button>
+          <button id="logout-btn" class="ghost small" type="button">Sair</button>
+        </div>
+      </div>
+      <div class="tabs" role="tablist">
+        <button data-tab="galeria" class="active" type="button">Galeria</button>
+        <button data-tab="triagem" type="button">Triagem rápida</button>
+        <button data-tab="duplicatas" type="button">Duplicatas</button>
+        <button data-tab="saude" type="button">Saúde do Drive</button>
+        <button data-tab="links" type="button">Links</button>
+        <button data-tab="sync" type="button">Sincronização</button>
+      </div>
+      <p class="note" style="margin:0;">Nesta versão o Drive é somente leitura. Os grupos são virtuais, guardados no Bruma: selecione imagens e agrupe como versões da mesma obra, sem mover nada no Drive. Mandar pra lixeira continua na versão do Muse por enquanto.</p>
+    </div>
+
+    <section id="tab-galeria">
+      <div class="card">
+        <div class="toolbar">
+          <input id="f-search" type="search" placeholder="Buscar por nome ou caminho">
+          <select id="f-type" aria-label="Tipo de arquivo" title="Um arquivo pode aparecer em mais de um grupo: ai e eps contam em Vetor e em Illustrator.">
+            <option value="images" selected>Imagens</option>
+            <option value="all">Todos os arquivos</option>
+            <option value="vector">Vetor</option>
+            <option value="photoshop">Photoshop</option>
+            <option value="illustrator">Illustrator</option>
+            <option value="figma">Figma</option>
+            <option value="pdf">PDF</option>
+            <option value="video">Vídeo</option>
+            <option value="code">Código</option>
+            <option value="fonts">Fontes</option>
+            <option value="archives">Compactados</option>
+            <option value="other">Outros</option>
+          </select>
+          <select id="f-area" aria-label="Área">
+            <option value="live" selected>Áreas vivas</option>
+            <option value="all">Todas as áreas</option>
+            <option value="01_Projects">01_Projects</option>
+            <option value="02_Areas">02_Areas</option>
+            <option value="03_Resources">03_Resources</option>
+            <option value="04_Archive">04_Archive</option>
+          </select>
+          <select id="f-collection"><option value="">Todas as coleções</option></select>
+          <select id="f-status">
+            <option value="">Todos os status</option>
+            <option value="approved">Aprovadas</option>
+            <option value="rejected">Rejeitadas</option>
+            <option value="undecided">Sem decisão</option>
+            <option value="favorites">Favoritas</option>
+          </select>
+          <select id="f-rating">
+            <option value="0">Qualquer estrela</option>
+            <option value="1">1 estrela ou mais</option>
+            <option value="3">3 estrelas ou mais</option>
+            <option value="4">4 estrelas ou mais</option>
+            <option value="5">Só 5 estrelas</option>
+          </select>
+          <select id="f-groups" aria-label="Grupos">
+            <option value="collapse" selected>Grupos como um card</option>
+            <option value="only">Só grupos</option>
+            <option value="ungrouped">Sem grupo</option>
+            <option value="expand">Mostrar itens do grupo</option>
+          </select>
+          <select id="f-sort">
+            <option value="recent" selected>Ordenar: mais recentes</option>
+            <option value="name">Ordenar: nome</option>
+            <option value="size">Ordenar: tamanho</option>
+            <option value="rating">Ordenar: estrelas</option>
+          </select>
+        </div>
+        <div class="row" style="justify-content:space-between;">
+          <label class="note"><input type="checkbox" id="f-dedupe" checked> Esconder cópias idênticas</label>
+          <button type="button" id="share-collection" class="ghost small">Gerar link da coleção</button>
+        </div>
+        <div id="share-created"></div>
+        <div class="counters" id="counters" style="margin-top:10px;"></div>
+        <div id="selection-bar" class="selection-bar hidden">
+          <b id="selection-count"></b>
+          <input id="group-name" type="text" placeholder="Nome do grupo, opcional" maxlength="160">
+          <button type="button" id="group-create">Agrupar selecionadas</button>
+          <select id="share-expiry" aria-label="Validade do link">
+            <option value="0">Link sem validade</option>
+            <option value="7">Validade: 7 dias</option>
+            <option value="30">Validade: 30 dias</option>
+            <option value="90">Validade: 90 dias</option>
+          </select>
+          <button type="button" id="share-selection">Gerar link de aprovação</button>
+          <button type="button" id="selection-clear" class="ghost">Limpar seleção</button>
+        </div>
+        <div id="gallery-empty" class="hidden">
+          <h3 id="gallery-empty-title">Nada por aqui ainda</h3>
+          <p id="gallery-empty-text">Seu catálogo está vazio ou o filtro não encontrou nada. Se é a primeira vez, sincronize a pasta <b>01_Studio GH</b> na aba Sincronização.</p>
+          <button type="button" onclick="switchTab('sync')">Ir pra sincronização</button>
+        </div>
+        <div class="grid" id="grid"></div>
+        <div class="row" style="justify-content:center; margin-top:18px;">
+          <button id="more-btn" class="ghost hidden" type="button">Carregar mais</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-triagem" class="hidden">
+      <div class="card" id="triage-card"></div>
+    </section>
+
+    <section id="tab-duplicatas" class="hidden">
+      <div class="card" id="dup-card"></div>
+    </section>
+
+    <section id="tab-saude" class="hidden">
+      <div id="health-wrap"></div>
+    </section>
+
+    <section id="tab-links" class="hidden">
+      <div class="card">
+        <h2>Links de aprovação</h2>
+        <p>Links abrem sem login pra pessoa aprovar, rejeitar e comentar. Quem tem o link vê as miniaturas daqueles itens, e você pode revogar a qualquer momento. Cada link é uma foto do momento: mudanças posteriores na coleção ou no grupo não entram nele. Por segurança, o endereço completo só aparece na hora de criar, copie na hora.</p>
+        <div id="links-list"><p class="note">Carregando...</p></div>
+      </div>
+    </section>
+
+    <section id="tab-sync" class="hidden">
+      <div class="card">
+        <h2>Sincronizar do Google Drive</h2>
+        <p>Varre a pasta e todas as subpastas, salvando os metadados no seu catálogo. Os arquivos não mudam de lugar. A pasta padrão é a <b>01_Studio GH</b>.</p>
+        <div class="row">
+          <input id="folder-id" style="flex:1; min-width:240px;" value="1TUPpPJkNPq4yA69L4vRMuXu5P5slNYkk" aria-label="ID da pasta do Google Drive">
+          <button id="sync-btn" type="button">Sincronizar pasta</button>
+        </div>
+        <p class="note" id="sync-note">A varredura anda em lotes e mostra o progresso. Os arquivos não mudam de lugar e nada é apagado do Drive.</p>
+        <div id="sync-progress" class="hidden" aria-live="polite">
+          <div class="progress-track"><div class="progress-bar" id="sync-bar"></div></div>
+          <p class="note" id="sync-label" style="margin-top:8px;"></p>
+        </div>
+        <div class="log" id="log"></div>
+      </div>
+    </section>
+  </main>
+
+  <p class="footer">Bruma é a ferramenta pessoal do Gui, do Studio GH. Catálogo e avaliações ficam atrás do seu login. Nenhum dado do Drive está embutido nesta página.</p>
+</div>
+
+<div id="modal-root"></div>
+
 <script>
-const API_BASE="https://bruma-api.studio-gh.workers.dev",SESSION_KEY="bruma_session_token";
-let sessionToken=sessionStorage.getItem(SESSION_KEY),currentUser=null;
-const $=id=>document.getElementById(id);
-function log(message){$("log").textContent+="\n"+message;$("log").scrollTop=$("log").scrollHeight}
-function busy(button,value,label){button.disabled=value;if(label)button.textContent=label}
-function progress(current,total,label){$("sync-status").classList.remove("hidden");$("sync-progress").classList.remove("hidden");const pct=total?Math.min(100,Math.round(current/total*100)):0;$("sync-progress-bar").style.width=pct+"%";$("sync-progress-label").textContent=label;$("sync-progress-count").textContent=pct+"%"}
-async function api(path,options={}){const headers=new Headers(options.headers||{});if(sessionToken)headers.set("Authorization","Bearer "+sessionToken);if(options.body)headers.set("Content-Type","application/json");const res=await fetch(API_BASE+path,{...options,headers,cache:"no-store"});const data=await res.json().catch(()=>({}));if(!res.ok){const err=new Error(data.error||"Erro na API ("+res.status+")");err.status=res.status;throw err}return data}
-function clearSession(){sessionToken=null;currentUser=null;sessionStorage.removeItem(SESSION_KEY)}
-function showLogin(message=""){$("login-section").classList.remove("hidden");$("app-section").classList.add("hidden");$("login-status").textContent=message;busy($("login-btn"),false,"Entrar com Google")}
-function showApp(){ $("login-section").classList.add("hidden");$("app-section").classList.remove("hidden");$("user-info").textContent=currentUser?.name?currentUser.name+" · "+currentUser.email:(currentUser?.email||"Sessão ativa")}
-async function loadGalleries(){const data=await api("/api/galleries"),list=$("gallery-list");list.innerHTML="";if(!data.galleries?.length){list.innerHTML='<p class="empty-note">Ainda não há galerias. Cole o ID de uma pasta do Drive para começar.</p>';return}
-for(const g of data.galleries){const row=document.createElement("div");row.className="gallery-item";const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("small");title.textContent=g.title||"Galeria";meta.textContent=(g.asset_count||0)+" arquivo(s) · "+g.folder_id;info.append(title,meta);const actions=document.createElement("div");actions.className="gallery-actions";const open=document.createElement("button");open.className="secondary";open.textContent="Abrir";open.addEventListener("click",()=>loadAssets(g.id));const del=document.createElement("button");del.className="remove-btn";del.textContent="Excluir";del.addEventListener("click",()=>deleteGallery(g.id,g.title));actions.append(open,del);row.append(info,actions);list.append(row)}}
-async function loadAssets(id){const data=await api("/api/galleries/"+encodeURIComponent(id)+"/assets"),grid=$("asset-grid");grid.innerHTML="";for(const a of data.assets||[]){const figure=document.createElement("div");figure.className="asset";if(a.thumbnail_url){const img=document.createElement("img");img.src=a.thumbnail_url;img.alt=a.filename||"Arquivo do Drive";img.loading="lazy";figure.append(img)}else{const no=document.createElement("small");no.textContent="Sem miniatura";figure.append(no)}const name=document.createElement("small");name.textContent=a.filename||"";figure.append(name);grid.append(figure)}log((data.assets||[]).length+" arquivo(s) carregados.")}
-async function deleteGallery(id,title){if(!confirm('Excluir a galeria "'+(title||"sem título")+'" e seus registros?'))return;try{await api("/api/galleries/"+encodeURIComponent(id),{method:"DELETE"});$("asset-grid").innerHTML="";await loadGalleries();log("Galeria excluída.")}catch(e){log("Falha ao excluir galeria: "+e.message)}}
-async function exchangeCode(){const url=new URL(location.href),code=url.searchParams.get("bruma_code");if(!code)return false;url.searchParams.delete("bruma_code");history.replaceState({},document.title,url.pathname+url.search+url.hash);busy($("login-btn"),true,"Finalizando login...");try{const data=await api("/auth/exchange",{method:"POST",body:JSON.stringify({code})});if(!data.token)throw new Error("Servidor não retornou sessão.");sessionToken=data.token;sessionStorage.setItem(SESSION_KEY,sessionToken);return true}catch(e){clearSession();showLogin("Não foi possível finalizar o login. "+e.message);log("Falha ao trocar código de login: "+e.message);return false}}
-async function restoreSession(){if(!sessionToken)return false;try{const data=await api("/auth/me");currentUser=data.user;showApp();await loadGalleries();log("Sessão restaurada.");return true}catch(e){clearSession();if(e.status!==401)log("Falha ao restaurar sessão: "+e.message);return false}}
-$("login-btn").addEventListener("click",()=>{busy($("login-btn"),true,"Abrindo Google...");$("login-status").textContent="Redirecionando para a autorização segura do Google...";location.assign(API_BASE+"/auth/google")});
-$("logout-btn").addEventListener("click",async()=>{try{await api("/auth/logout",{method:"POST"})}catch(e){log("Aviso ao encerrar sessão: "+e.message)}clearSession();$("asset-grid").innerHTML="";$("gallery-list").innerHTML="";showLogin("Sessão encerrada.");log("Sessão encerrada.")});
-$("sync-btn").addEventListener("click",async()=>{const folder=$("folder-id").value.trim(),button=$("sync-btn");if(!folder){log("Cole o ID de uma pasta do Drive primeiro.");return}busy(button,true,"Sincronizando...");$("asset-grid").innerHTML="";progress(0,1,"Buscando arquivos no Google Drive...");log("Iniciando sincronização da pasta "+folder+" e suas subpastas.");try{progress(1,2,"Lendo pasta e registrando arquivos...");const result=await api("/api/sync",{method:"POST",body:JSON.stringify({folder_id:folder})});progress(2,2,"Sincronização concluída.");$("sync-status").textContent=result.files_saved+" de "+result.files_found+" arquivo(s) registrados.";await loadAssets(result.gallery_id);await loadGalleries();log("Concluído: "+result.files_saved+" arquivo(s), "+result.folders_scanned+" pasta(s) verificada(s).")}catch(e){$("sync-status").textContent="A sincronização não foi concluída.";$("sync-progress").classList.add("hidden");log("Erro na sincronização: "+e.message);if(e.status===401){clearSession();showLogin("Sua sessão expirou. Entre novamente.")}}finally{busy(button,false,"Sincronizar pasta")}});
-function handleOAuthError(){
-  const url = new URL(location.href);
-  const error = url.searchParams.get("error");
-  const description = url.searchParams.get("error_description");
+"use strict";
+const API = "https://bruma-api.studio-gh.workers.dev";
+let sessionToken = localStorage.getItem("bruma_session_token") || null;
+async function api(path, options = {}) {
+  const res = await fetch(API + path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(sessionToken ? { Authorization: "Bearer " + sessionToken } : {}),
+      ...(options.headers || {})
+    }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ("Erro " + res.status + " na API do Bruma."));
+  return data;
+}
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtBytes = (n) => {
+  if (!n && n !== 0) return "tamanho desconhecido";
+  const u = ["B","KB","MB","GB","TB"]; let i = 0; let v = Number(n);
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return v.toFixed(v >= 100 ? 0 : 1).replace(".", ",") + " " + u[i];
+};
+function banner(msg, kind) {
+  const b = $("global-banner");
+  b.textContent = msg;
+  b.className = "banner" + (kind ? " " + kind : "");
+  b.classList.remove("hidden");
+}
+function clearBanner() { $("global-banner").classList.add("hidden"); }
+function log(msg) {
+  const el = $("log");
+  el.textContent += msg + "\n";
+  el.scrollTop = el.scrollHeight;
+}
+
+let currentUser = null, loginHandled = false;
+let assets = [];            // linhas de assets vindas da API
+let decisions = new Map();  // asset_id -> {rating, favorite, status}
+let annotationsWritable = true;
+let visibleCount = 120;
+let filtered = [];
+let galleryDefaultsApplied = false;
+let groups = [];            // grupos virtuais vindos de /api/groups
+let groupByAsset = new Map(); // asset_id -> group
+let selected = new Set();   // asset_ids selecionados pra agrupar
+let compareAssetId = null;
+let dupDecisions = new Map(); // md5 -> {keep_asset_id, status}
+let dupVisible = 30;
+let dupFilters = { q: "", area: "all", type: "all", sort: "reclaim", state: "pending" };
+
+function handleOAuthError() {
+  const params = new URLSearchParams(location.search);
+  const error = params.get("error");
   if (!error) return false;
-  url.searchParams.delete("error");
-  url.searchParams.delete("error_description");
-  url.searchParams.delete("state");
-  history.replaceState({}, document.title, url.pathname + url.search + url.hash);
-  const messages = {
-    access_denied: "A autorização do Google foi cancelada. Você pode tentar novamente quando quiser.",
-    invalid_request: "O Google recusou a solicitação de login. Confira a configuração OAuth do projeto.",
-    oauth_failed: "Não foi possível concluir o login com o Google. Tente novamente.",
-    server_error: "O Bruma encontrou um erro ao concluir o login. Tente novamente em instantes."
-  };
-  const message = messages[error] || "Não foi possível concluir a autorização do Google.";
-  showLogin(message);
-  log(message + (description ? " Detalhe: " + description : ""));
+  const description = params.get("error_description") || "";
+  const status = $("login-status");
+  if (error === "access_denied") {
+    status.textContent = "Você cancelou a autorização do Google. Quando quiser, toque em Entrar com Google de novo.";
+  } else if (error === "oauth_failed") {
+    status.textContent = "O login com o Google não completou. Tente de novo. Se repetir, avise o Jake com esta mensagem: " + description;
+  } else if (error === "server_error") {
+    status.textContent = "O servidor do Bruma tropeçou no login. Tente de novo em instantes. Detalhe: " + description;
+  } else {
+    status.textContent = "Login não completou (" + error + "). " + description;
+  }
+  params.delete("error"); params.delete("error_description"); params.delete("state");
+  history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params : ""));
   return true;
 }
 
-(async()=>{
-  try {
-    if (handleOAuthError()) return;
-    const exchanged = await exchangeCode();
-    if (exchanged && await restoreSession()) return;
-    if (!exchanged && new URL(location.href).searchParams.has("bruma_code")) return;
-    if (await restoreSession()) return;
-    showLogin();
-  } catch(e) {
-    showLogin(e.message || "Não foi possível iniciar o Bruma.");
-    log("Falha ao iniciar Bruma: " + (e.message || String(e)));
+async function boot() {
+  const params = new URLSearchParams(location.search);
+  const shareToken = params.get("share");
+  if (shareToken) { await bootPublic(shareToken); return; }
+  const code = params.get("bruma_code");
+  if (code) {
+    params.delete("bruma_code");
+    history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params : ""));
+    try {
+      const data = await api("/auth/exchange", { method: "POST", body: JSON.stringify({ code }) });
+      sessionToken = data.token;
+      localStorage.setItem("bruma_session_token", sessionToken);
+    } catch (err) {
+      $("login-status").textContent = "O código de login expirou ou já foi usado. Toque em Entrar com Google de novo.";
+      return;
+    }
   }
-})();
+  if (handleOAuthError()) return;
+  if (!sessionToken) return;
+  try {
+    const data = await api("/auth/me");
+    await afterLogin(data.user);
+  } catch (err) {
+    sessionToken = null;
+    localStorage.removeItem("bruma_session_token");
+    $("login-status").textContent = "Sua sessão expirou. Entre de novo pra continuar.";
+  }
+}
+
+function startGoogleLogin() {
+  const button = $("login-btn"), status = $("login-status");
+  button.disabled = true;
+  button.textContent = "Conectando ao Google...";
+  status.textContent = "Abrindo a autorização do Google. Aguarde.";
+  window.location.assign(API + "/auth/google");
+}
+$("login-btn").addEventListener("click", startGoogleLogin);
+
+$("logout-btn").addEventListener("click", async () => {
+  try { await api("/auth/logout", { method: "POST", body: "{}" }); } catch (err) { /* sessão já inválida */ }
+  sessionToken = null;
+  localStorage.removeItem("bruma_session_token");
+  location.reload();
+});
+
+async function afterLogin(user) {
+  if (loginHandled) return;
+  loginHandled = true;
+  currentUser = user;
+  $("login-section").classList.add("hidden");
+  $("app-section").classList.remove("hidden");
+  $("user-info").textContent = "Logado como " + (user.email || user.name || "");
+  try {
+    await loadCatalog();
+  } catch (err) {
+    banner("Erro ao carregar seu catálogo: " + (err.message || err) + ". Recarregue a página. Se repetir, avise o Jake.", "error");
+  }
+}
+
+boot();
+
+/* ---------- catálogo ---------- */
+function assetPath(a) { return a.path || a.filename || ""; }
+function assetCollection(a) {
+  const parts = assetPath(a).split("/").filter(Boolean);
+  if (parts.length >= 3) return parts[1] + " / " + parts[2];
+  if (parts.length === 2) return parts[0];
+  return "Sem coleção";
+}
+function assetArea(a) {
+  const parts = assetPath(a).split("/").filter(Boolean);
+  return parts.length >= 2 ? parts[1] : "Sem área";
+}
+function thumbUrl(a, large) {
+  if (a.provider_file_id) return "https://drive.google.com/thumbnail?id=" + encodeURIComponent(a.provider_file_id) + "&sz=" + (large ? "w1600" : "w600");
+  return a.thumbnail_url || "";
+}
+const LIVE_AREAS = ["01_Projects", "02_Areas", "03_Resources"];
+function assetExt(a) {
+  const m = (a.filename || assetPath(a)).toLowerCase().match(/\.([a-z0-9]+)$/);
+  return m ? m[1] : "";
+}
+const TYPE_GROUPS = {
+  images: ["png", "jpg", "jpeg", "webp", "gif", "avif", "tif", "tiff", "bmp", "heic"],
+  vector: ["svg", "eps", "ai"],
+  photoshop: ["psd", "psb"],
+  illustrator: ["ai", "eps"],
+  figma: ["fig"],
+  pdf: ["pdf"],
+  video: ["mp4", "mov", "webm"],
+  code: ["scss", "css", "js", "ts", "html", "php", "json"],
+  fonts: ["otf", "ttf", "woff", "woff2"],
+  archives: ["zip", "rar"]
+};
+function assetInType(a, type) {
+  if (type === "all") return true;
+  const ext = assetExt(a);
+  if (type === "images") {
+    if (TYPE_GROUPS.images.includes(ext)) return true;
+    return !ext && (a.mime_type || "").startsWith("image/") && a.mime_type !== "image/svg+xml";
+  }
+  if (type === "video" && (a.mime_type || "").startsWith("video/")) return true;
+  if (type === "pdf" && a.mime_type === "application/pdf") return true;
+  if (type === "other") {
+    return !Object.values(TYPE_GROUPS).some((exts) => exts.includes(ext))
+      && !(a.mime_type || "").startsWith("video/") && !(a.mime_type || "").startsWith("image/")
+      && a.mime_type !== "application/pdf";
+  }
+  return (TYPE_GROUPS[type] || []).includes(ext);
+}
+function isImageAsset(a) { return assetInType(a, "images"); }
+function buildTypeFilter() {
+  const sel = $("f-type");
+  const labels = { images: "Imagens", all: "Todos os arquivos", vector: "Vetor", photoshop: "Photoshop",
+    illustrator: "Illustrator", figma: "Figma", pdf: "PDF", video: "Vídeo", code: "Código",
+    fonts: "Fontes", archives: "Compactados", other: "Outros" };
+  const current = sel.value || "images";
+  sel.innerHTML = Object.entries(labels).map(([value, label]) => {
+    const n = assets.filter((a) => assetInType(a, value)).length;
+    return `<option value="${value}">${label} (${n})</option>`;
+  }).join("");
+  sel.value = current;
+}
+function decisionOf(a) { return decisions.get(a.id) || { rating: 0, favorite: false, status: "none" }; }
+
+async function loadCatalog() {
+  assets = [];
+  decisions = new Map();
+  const page = 5000;
+  for (let offset = 0; ; offset += page) {
+    const data = await api("/api/assets?limit=" + page + "&offset=" + offset);
+    const rows = data.assets || [];
+    assets = assets.concat(rows);
+    if (rows.length < page) break;
+  }
+  for (const a of assets) {
+    if (a.rating || a.favorite || (a.status && a.status !== "none")) {
+      decisions.set(a.id, { rating: a.rating || 0, favorite: !!a.favorite, status: a.status || "none" });
+    }
+  }
+  const local = JSON.parse(localStorage.getItem("bruma_decisions_backup") || "{}");
+  for (const [assetId, d] of Object.entries(local)) {
+    if (!decisions.has(assetId) && assets.some((a) => String(a.id) === assetId)) decisions.set(assetId, d);
+  }
+  await loadGroups();
+  await loadDupDecisions();
+  buildCollectionFilter();
+  buildTypeFilter();
+  renderAll();
+  if (assets.length > 0) clearBanner();
+  if (assets.length === 0) {
+    banner("Seu catálogo está vazio. Vá na aba Sincronização e sincronize a pasta 01_Studio GH pra galeria nascer.", "");
+    switchTab("sync");
+  }
+}
+
+async function loadGroups() {
+  try {
+    const data = await api("/api/groups");
+    groups = data.groups || [];
+  } catch (err) {
+    groups = [];
+    banner("Não consegui carregar seus grupos (" + err.message + "). A galeria segue sem eles.", "error");
+  }
+  groupByAsset = new Map();
+  for (const g of groups) for (const item of g.items || []) groupByAsset.set(String(item.asset_id), g);
+}
+
+async function loadDupDecisions() {
+  dupDecisions = new Map();
+  try {
+    const data = await api("/api/duplicates/decisions");
+    for (const d of data.decisions || []) dupDecisions.set(d.md5_checksum, d);
+  } catch (err) { /* tabela pode nascer depois da cota diaria */ }
+  try {
+    const local = JSON.parse(localStorage.getItem("bruma_dup_decisions_backup") || "{}");
+    for (const [md5, d] of Object.entries(local)) if (!dupDecisions.has(md5)) dupDecisions.set(md5, d);
+  } catch (err) { /* backup local invalido, ignora */ }
+}
+function backupDupDecisions() {
+  localStorage.setItem("bruma_dup_decisions_backup", JSON.stringify(Object.fromEntries(dupDecisions)));
+}
+function groupAssets(g) {
+  return (g.items || []).map((item) => assets.find((a) => String(a.id) === String(item.asset_id))).filter(Boolean);
+}
+function groupCover(g) {
+  const items = groupAssets(g);
+  return items.find((a) => String(a.id) === String(g.cover_asset_id)) || items[items.length - 1] || null;
+}
+function buildCollectionFilter() {
+  const counts = new Map();
+  for (const a of assets) counts.set(assetCollection(a), (counts.get(assetCollection(a)) || 0) + 1);
+  const sel = $("f-collection");
+  const current = sel.value;
+  sel.innerHTML = '<option value="">Todas as coleções</option>' +
+    [...counts.entries()].sort((x, y) => y[1] - x[1])
+      .map(([name, n]) => `<option value="${esc(name)}">${esc(name)} (${n})</option>`).join("");
+  sel.value = current;
+  if (!galleryDefaultsApplied && assets.length > 0) {
+    galleryDefaultsApplied = true;
+    const artwork = [...counts.keys()].find((name) => name.endsWith("/ _Artwork"));
+    if (artwork) sel.value = artwork;
+  }
+}
+
+function applyFilters() {
+  const q = $("f-search").value.trim().toLowerCase();
+  const type = $("f-type").value;
+  const area = $("f-area").value;
+  const col = $("f-collection").value;
+  const st = $("f-status").value;
+  const minRating = Number($("f-rating").value);
+  const sort = $("f-sort").value;
+  let list = assets.filter((a) => {
+    const d = decisionOf(a);
+    if (!assetInType(a, type)) return false;
+    if (area === "live" && !LIVE_AREAS.includes(assetArea(a))) return false;
+    if (area !== "live" && area !== "all" && assetArea(a) !== area) return false;
+    if (col && assetCollection(a) !== col) return false;
+    if (q && !(assetPath(a).toLowerCase().includes(q))) return false;
+    if (st === "approved" && d.status !== "approved") return false;
+    if (st === "rejected" && d.status !== "rejected") return false;
+    if (st === "undecided" && d.status !== "none") return false;
+    if (st === "favorites" && !d.favorite) return false;
+    if (d.rating < minRating) return false;
+    return true;
+  });
+  if ($("f-dedupe").checked) {
+    const seen = new Set();
+    list = list.filter((a) => {
+      const key = a.md5_checksum || a.md5;
+      if (!key) return true;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  const by = {
+    name: (x, y) => (x.filename || "").localeCompare(y.filename || ""),
+    recent: (x, y) => String(y.modified_at || y.created_at || "").localeCompare(String(x.modified_at || x.created_at || "")),
+    size: (x, y) => (y.size_bytes || y.size || 0) - (x.size_bytes || x.size || 0),
+    rating: (x, y) => decisionOf(y).rating - decisionOf(x).rating
+  };
+  list.sort(by[sort] || by.name);
+  filtered = list;
+}
+
+function starsHtml(a) {
+  const d = decisionOf(a);
+  let h = '<div class="stars" role="group" aria-label="Estrelas">';
+  for (let i = 1; i <= 5; i++) {
+    h += `<button type="button" class="${i <= d.rating ? "on" : ""}" data-act="star" data-v="${i}" aria-label="${i} estrela(s)">★</button>`;
+  }
+  return h + "</div>";
+}
+function cardHtml(a) {
+  const d = decisionOf(a);
+  const badge = d.status === "approved" ? '<span class="badge approved">Aprovada</span>'
+    : d.status === "rejected" ? '<span class="badge rejected">Rejeitada</span>' : "";
+  const isSel = selected.has(String(a.id));
+  return `<article class="asset ${isSel ? "selected" : ""}" data-id="${esc(a.id)}">
+    <div class="thumb" data-act="open">${badge}<span class="fallback">${esc(a.filename || "sem nome")}</span>
+      <img loading="lazy" alt="" src="${esc(thumbUrl(a))}" onerror="this.remove()"></div>
+    <button type="button" class="select-toggle ${isSel ? "on" : ""}" data-act="select" aria-pressed="${isSel}" title="Selecionar pra agrupar">${isSel ? "✓" : "+"}</button>
+    <div class="asset-body">
+      <div class="asset-name" title="${esc(a.filename || "")}">${esc(a.filename || "sem nome")}</div>
+      <div class="asset-path" title="${esc(assetPath(a))}">${esc(assetCollection(a))}</div>
+      ${starsHtml(a)}
+      <div class="actions">
+        <button type="button" data-act="fav" class="${d.favorite ? "on-fav" : ""}">♥ Favorita</button>
+        <button type="button" data-act="ok" class="${d.status === "approved" ? "on-ok" : ""}">Aprovar</button>
+        <button type="button" data-act="bad" class="${d.status === "rejected" ? "on-bad" : ""}">Rejeitar</button>
+      </div>
+    </div>
+  </article>`;
+}
+function groupCardHtml(g) {
+  const cover = groupCover(g);
+  if (!cover) return "";
+  const items = groupAssets(g);
+  const title = g.name || cover.filename || "Grupo sem nome";
+  return `<article class="asset" data-group="${esc(g.id)}" data-id="${esc(cover.id)}">
+    <div class="thumb" data-act="open-group"><span class="badge group">Grupo · ${items.length}</span>
+      <span class="fallback">${esc(title)}</span>
+      <img loading="lazy" alt="" src="${esc(thumbUrl(cover))}" onerror="this.remove()"></div>
+    <div class="asset-body">
+      <div class="asset-name" title="${esc(title)}">${esc(title)}</div>
+      <div class="asset-path">${items.length} versões da mesma obra</div>
+      <div class="actions"><button type="button" data-act="open-group">Abrir grupo</button></div>
+    </div>
+  </article>`;
+}
+function displayItems() {
+  const mode = $("f-groups").value;
+  const out = [];
+  const seenGroups = new Set();
+  for (const a of filtered) {
+    const g = groupByAsset.get(String(a.id));
+    if (mode === "only" && !g) continue;
+    if (mode === "ungrouped" && g) continue;
+    if (g && mode !== "expand") {
+      if (seenGroups.has(g.id)) continue;
+      seenGroups.add(g.id);
+      out.push({ group: g });
+    } else out.push({ asset: a });
+  }
+  return out;
+}
+function renderSelectionBar() {
+  const bar = $("selection-bar");
+  bar.classList.toggle("hidden", selected.size === 0);
+  $("selection-count").textContent = selected.size + (selected.size === 1 ? " selecionada" : " selecionadas");
+  $("group-create").disabled = selected.size < 2;
+  $("group-create").textContent = selected.size < 2 ? "Selecione ao menos 2" : "Agrupar selecionadas";
+}
+
+function renderGallery() {
+  applyFilters();
+  const decided = assets.filter((a) => decisionOf(a).status !== "none").length;
+  const favs = assets.filter((a) => decisionOf(a).favorite).length;
+  const rated = assets.filter((a) => decisionOf(a).rating > 0).length;
+  $("counters").innerHTML =
+    `<span><b>${filtered.length}</b> visíveis</span><span><b>${assets.length}</b> no catálogo</span>` +
+    `<span><b>${decided}</b> decididas</span><span><b>${favs}</b> favoritas</span><span><b>${rated}</b> com estrelas</span>` +
+    `<span><b>${groups.length}</b> grupos</span>`;
+  $("gallery-empty").classList.toggle("hidden", filtered.length > 0);
+  if (filtered.length === 0) {
+    $("gallery-empty-title").textContent = assets.length === 0 ? "Nada por aqui ainda" : "Nenhum arquivo neste filtro";
+    $("gallery-empty-text").innerHTML = assets.length === 0
+      ? "Seu catálogo está vazio. Se é a primeira vez, sincronize a pasta <b>01_Studio GH</b> na aba Sincronização."
+      : "O catálogo tem " + assets.length + " arquivos, mas nenhum bate com o filtro atual. Afrouxe tipo, área ou coleção pra enxergar mais.";
+  }
+  const items = displayItems();
+  $("grid").innerHTML = items.slice(0, visibleCount)
+    .map((item) => item.group ? groupCardHtml(item.group) : cardHtml(item.asset)).join("");
+  $("more-btn").classList.toggle("hidden", items.length <= visibleCount);
+  renderSelectionBar();
+}
+$("f-collection").addEventListener("change", () => {
+  if ($("f-collection").value) $("f-area").value = "all";
+});
+$("more-btn").addEventListener("click", () => { visibleCount += 120; renderGallery(); });
+for (const id of ["f-search", "f-type", "f-area", "f-collection", "f-status", "f-rating", "f-sort", "f-dedupe", "f-groups"]) {
+  $(id).addEventListener("input", () => { visibleCount = 120; renderGallery(); });
+}
+
+async function saveDecision(a, patch) {
+  const prev = decisionOf(a);
+  const next = { ...prev, ...patch };
+  decisions.set(a.id, next);
+  const backup = JSON.parse(localStorage.getItem("bruma_decisions_backup") || "{}");
+  backup[a.id] = { rating: next.rating, favorite: next.favorite, status: next.status };
+  localStorage.setItem("bruma_decisions_backup", JSON.stringify(backup));
+  try {
+    await api("/api/annotations/" + encodeURIComponent(a.id), {
+      method: "PUT",
+      body: JSON.stringify({ rating: next.rating, favorite: next.favorite, status: next.status })
+    });
+    annotationsWritable = true;
+  } catch (err) {
+    annotationsWritable = false;
+    banner("Sua avaliação ficou guardada neste navegador, mas não salvou no servidor (" + err.message + "). Recarregue a página e tente de novo.", "error");
+  }
+}
+
+$("grid").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-act]");
+  const card = ev.target.closest(".asset");
+  if (!btn || !card) return;
+  const a = assets.find((x) => String(x.id) === card.dataset.id);
+  if (!a) return;
+  const act = btn.dataset.act;
+  const d = decisionOf(a);
+  if (act === "open-group") {
+    const g = groups.find((x) => String(x.id) === card.dataset.group);
+    const cover = g ? groupCover(g) : a;
+    return openModal(cover || a);
+  }
+  if (act === "select") {
+    const key = String(a.id);
+    if (groupByAsset.has(key)) { banner("Este item já está num grupo. Abra o grupo pra mexer nele.", ""); return; }
+    selected.has(key) ? selected.delete(key) : selected.add(key);
+    renderGallery();
+    return;
+  }
+  if (act === "open") return openModal(a);
+  if (act === "star") { const v = Number(btn.dataset.v); await saveDecision(a, { rating: d.rating === v ? 0 : v }); }
+  if (act === "fav") await saveDecision(a, { favorite: !d.favorite });
+  if (act === "ok") await saveDecision(a, { status: d.status === "approved" ? "none" : "approved" });
+  if (act === "bad") await saveDecision(a, { status: d.status === "rejected" ? "none" : "rejected" });
+  renderGallery();
+});
+
+$("selection-clear").addEventListener("click", () => { selected.clear(); renderGallery(); });
+$("group-create").addEventListener("click", async () => {
+  if (selected.size < 2) return;
+  const btn = $("group-create");
+  btn.disabled = true; btn.textContent = "Agrupando...";
+  try {
+    const data = await api("/api/groups", {
+      method: "POST",
+      body: JSON.stringify({ name: $("group-name").value.trim(), asset_ids: [...selected] })
+    });
+    selected.clear();
+    $("group-name").value = "";
+    await loadGroups();
+    renderGallery();
+    const g = groups.find((x) => String(x.id) === String(data.group.id));
+    if (g && groupCover(g)) openModal(groupCover(g));
+    banner("Grupo criado com " + (data.group.items || []).length + " itens. Nada mudou no Drive.", "ok");
+  } catch (err) {
+    banner("Não consegui criar o grupo: " + err.message, "error");
+  } finally { renderSelectionBar(); }
+});
+
+/* ---------- modal ---------- */
+let modalAsset = null;
+function groupPanelHtml(g, current) {
+  const items = groupAssets(g);
+  const pos = items.findIndex((a) => String(a.id) === String(current.id));
+  const rows = items.map((a, i) => ({ a, n: i + 1 })).reverse().map(({ a, n }) => `
+    <div class="group-item ${String(a.id) === String(current.id) ? "active" : ""}" data-group-item="${esc(a.id)}" role="button" tabindex="0">
+      <img alt="" loading="lazy" src="${esc(thumbUrl(a))}" onerror="this.remove()">
+      <div class="meta">
+        <div class="sub">${n}${String(g.cover_asset_id) === String(a.id) ? " · capa" : ""}</div>
+        <div class="name" title="${esc(a.filename || "")}">${esc(a.filename || "sem nome")}</div>
+        <div class="sub">${a.width ? a.width + "×" + a.height + " · " : ""}${fmtBytes(a.size_bytes ?? a.size)}</div>
+      </div>
+      <div class="tools">
+        <button type="button" data-g="up" data-id="${esc(a.id)}" title="Subir na ordem" aria-label="Subir na ordem">↑</button>
+        <button type="button" data-g="down" data-id="${esc(a.id)}" title="Descer na ordem" aria-label="Descer na ordem">↓</button>
+        <button type="button" data-g="cover" data-id="${esc(a.id)}" title="Definir como capa" aria-label="Definir como capa">★</button>
+        <button type="button" data-g="compare" data-id="${esc(a.id)}" title="Comparar com o item aberto" aria-label="Comparar">⇄</button>
+        <button type="button" data-g="remove" data-id="${esc(a.id)}" title="Tirar do grupo" aria-label="Tirar do grupo">×</button>
+      </div>
+    </div>`).join("");
+  return `<aside class="group-panel">
+    <div class="row" style="justify-content:space-between;">
+      <h3 style="margin:0;">Grupo de ${items.length} itens</h3>
+      <span class="note">${pos >= 0 ? (pos + 1) + "/" + items.length : ""}</span>
+    </div>
+    <label class="note">Nome do grupo</label>
+    <input id="group-edit-name" type="text" maxlength="160" value="${esc(g.name || "")}" placeholder="Nome do grupo">
+    <label class="note">Descrição</label>
+    <textarea id="group-edit-desc" rows="2" maxlength="2000" placeholder="Adicione uma descrição">${esc(g.description || "")}</textarea>
+    <div class="row">
+      <button type="button" class="small" id="group-save">Salvar nome e descrição</button>
+      <button type="button" class="ghost small" id="group-dissolve">Desfazer grupo</button>
+      <button type="button" class="small" id="group-share">Gerar link do grupo</button>
+    </div>
+    <p class="note" style="margin-top:10px;">Desfazer o grupo não apaga arquivo nenhum, só separa os itens de novo. O link do grupo abre sem login, com os itens de agora, e pode ser revogado na aba Links.</p>
+    <div id="group-share-created"></div>
+    <label class="note">Adicionar item do catálogo</label>
+    <input id="group-add-search" type="search" placeholder="Buscar por nome ou caminho">
+    <div id="group-add-results" class="add-results"></div>
+    <div style="margin-top:12px;">${rows}</div>
+  </aside>`;
+}
+async function groupMutate(path, options, reopenAsset) {
+  try {
+    const data = await api(path, options);
+    await loadGroups();
+    renderGallery();
+    const next = reopenAsset && assets.find((a) => String(a.id) === String(reopenAsset.id));
+    if (next) openModal(next); else closeModal();
+    return data;
+  } catch (err) {
+    banner("Não consegui atualizar o grupo: " + err.message, "error");
+    return null;
+  }
+}
+function wireGroupPanel(g) {
+  if (!g) return;
+  $("group-save").onclick = () => groupMutate("/api/groups/" + encodeURIComponent(g.id), {
+    method: "PUT",
+    body: JSON.stringify({ name: $("group-edit-name").value.trim(), description: $("group-edit-desc").value.trim() })
+  }, modalAsset);
+  $("group-dissolve").onclick = () => {
+    if (!confirm("Desfazer este grupo? Nenhum arquivo é apagado, os itens só voltam a aparecer separados.")) return;
+    compareAssetId = null;
+    groupMutate("/api/groups/" + encodeURIComponent(g.id), { method: "DELETE" }, modalAsset);
+  };
+  $("group-share").onclick = async () => {
+    const data = await createShare({ source_type: "group", group_id: g.id, title: g.name || "" });
+    if (data) showCreatedLink($("group-share-created"), data);
+  };
+  const search = $("group-add-search");
+  search.addEventListener("input", () => {
+    const q = search.value.trim().toLowerCase();
+    const box = $("group-add-results");
+    if (q.length < 2) { box.innerHTML = ""; return; }
+    const found = assets.filter((a) => !groupByAsset.has(String(a.id)) && assetPath(a).toLowerCase().includes(q)).slice(0, 8);
+    box.innerHTML = found.length
+      ? found.map((a) => `<button type="button" data-add="${esc(a.id)}">+ ${esc(a.filename || "sem nome")} <span class="note">${esc(assetCollection(a))}</span></button>`).join("")
+      : '<p class="note">Nada fora de grupo com esse nome.</p>';
+    box.querySelectorAll("[data-add]").forEach((b) => b.onclick = () =>
+      groupMutate("/api/groups/" + encodeURIComponent(g.id) + "/items", {
+        method: "POST", body: JSON.stringify({ asset_ids: [b.dataset.add] })
+      }, modalAsset));
+  });
+  document.querySelectorAll("[data-group-item]").forEach((row) => {
+    row.addEventListener("click", (e) => {
+      if (e.target.closest("[data-g]")) return;
+      const a = assets.find((x) => String(x.id) === row.dataset.groupItem);
+      if (a) openModal(a);
+    });
+  });
+  document.querySelectorAll("[data-g]").forEach((b) => b.onclick = async () => {
+    const items = groupAssets(g);
+    const i = items.findIndex((a) => String(a.id) === b.dataset.id);
+    if (i < 0) return;
+    if (b.dataset.g === "cover") {
+      return groupMutate("/api/groups/" + encodeURIComponent(g.id), {
+        method: "PUT", body: JSON.stringify({ cover_asset_id: b.dataset.id })
+      }, modalAsset);
+    }
+    if (b.dataset.g === "remove") {
+      const reopen = String(modalAsset.id) === b.dataset.id
+        ? items.find((a) => String(a.id) !== b.dataset.id) : modalAsset;
+      return groupMutate("/api/groups/" + encodeURIComponent(g.id) + "/items/" + encodeURIComponent(b.dataset.id),
+        { method: "DELETE" }, reopen);
+    }
+    if (b.dataset.g === "compare") {
+      compareAssetId = compareAssetId === b.dataset.id ? null : b.dataset.id;
+      return openModal(modalAsset);
+    }
+    const j = b.dataset.g === "up" ? i + 1 : i - 1;
+    if (j < 0 || j >= items.length) return;
+    const order = items.map((a) => String(a.id));
+    [order[i], order[j]] = [order[j], order[i]];
+    return groupMutate("/api/groups/" + encodeURIComponent(g.id) + "/order", {
+      method: "PUT", body: JSON.stringify({ asset_ids: order })
+    }, modalAsset);
+  });
+}
+function openModal(a) {
+  modalAsset = a;
+  const d = decisionOf(a);
+  const g = groupByAsset.get(String(a.id)) || null;
+  const items = g ? groupAssets(g) : [];
+  const pos = g ? items.findIndex((x) => String(x.id) === String(a.id)) : -1;
+  const compare = compareAssetId && String(compareAssetId) !== String(a.id)
+    ? assets.find((x) => String(x.id) === String(compareAssetId)) : null;
+  const driveLink = a.provider_file_id ? "https://drive.google.com/file/d/" + encodeURIComponent(a.provider_file_id) + "/view" : "#";
+  $("modal-root").innerHTML = `<div class="modal-back" id="modal-back">
+    <div class="modal ${g ? "wide" : ""}" role="dialog" aria-modal="true">
+      <div class="row" style="justify-content:space-between;">
+        <h2 style="margin:0;">${g && pos >= 0 ? '<span class="note">' + (pos + 1) + "/" + items.length + "</span> " : ""}${esc(a.filename || "sem nome")}</h2>
+        <button class="ghost small" type="button" id="modal-close">Fechar (Esc)</button>
+      </div>
+      <p class="note">${esc(assetPath(a))}</p>
+      <div class="${g ? "modal-layout" : ""}">
+        <div>
+          <img class="big" alt="" src="${esc(thumbUrl(a, true))}" onerror="this.style.display='none'">
+          ${compare ? `<div class="compare-grid">
+            <figure><img alt="" src="${esc(thumbUrl(a, true))}" onerror="this.remove()"><figcaption>${esc(a.filename || "")}${a.width ? " · " + a.width + "×" + a.height : ""}</figcaption></figure>
+            <figure><img alt="" src="${esc(thumbUrl(compare, true))}" onerror="this.remove()"><figcaption>${esc(compare.filename || "")}${compare.width ? " · " + compare.width + "×" + compare.height : ""}</figcaption></figure>
+          </div>` : ""}
+          <p class="note" style="margin-top:12px;">${esc(assetCollection(a))} · ${fmtBytes(a.size_bytes ?? a.size)}${a.width ? " · " + a.width + "×" + a.height : ""}${a.modified_at ? " · " + esc(String(a.modified_at).slice(0, 10)) : ""}</p>
+          <div id="modal-stars">${starsHtml(a)}</div>
+          <div class="actions" style="max-width:520px;">
+            <button type="button" data-m="fav" class="${d.favorite ? "on-fav" : ""}">♥ Favorita</button>
+            <button type="button" data-m="ok" class="${d.status === "approved" ? "on-ok" : ""}">Aprovar</button>
+            <button type="button" data-m="bad" class="${d.status === "rejected" ? "on-bad" : ""}">Rejeitar</button>
+          </div>
+          <div class="row" style="margin-top:16px;">
+            <button class="ghost small" type="button" id="modal-prev">← Anterior</button>
+            <button class="ghost small" type="button" id="modal-next">Próxima →</button>
+            <a href="${esc(driveLink)}" target="_blank" rel="noopener"><button type="button" class="small">Abrir no Drive</button></a>
+          </div>
+          <p class="note">Teclas: setas navegam, 1 a 5 dão estrelas, F favorita, A aprova, R rejeita.</p>
+        </div>
+        ${g ? groupPanelHtml(g, a) : ""}
+      </div>
+    </div></div>`;
+  $("modal-close").onclick = closeModal;
+  $("modal-back").addEventListener("click", (e) => { if (e.target.id === "modal-back") closeModal(); });
+  $("modal-prev").onclick = () => stepModal(-1);
+  $("modal-next").onclick = () => stepModal(1);
+  $("modal-stars").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-v]"); if (!b) return;
+    const v = Number(b.dataset.v), cur = decisionOf(modalAsset);
+    await saveDecision(modalAsset, { rating: cur.rating === v ? 0 : v });
+    openModal(modalAsset); renderGallery();
+  });
+  document.querySelectorAll("[data-m]").forEach((b) => b.onclick = async () => {
+    const cur = decisionOf(modalAsset);
+    if (b.dataset.m === "fav") await saveDecision(modalAsset, { favorite: !cur.favorite });
+    if (b.dataset.m === "ok") await saveDecision(modalAsset, { status: cur.status === "approved" ? "none" : "approved" });
+    if (b.dataset.m === "bad") await saveDecision(modalAsset, { status: cur.status === "rejected" ? "none" : "rejected" });
+    openModal(modalAsset); renderGallery();
+  });
+  wireGroupPanel(g);
+}
+function closeModal() { $("modal-root").innerHTML = ""; modalAsset = null; compareAssetId = null; }
+function stepModal(dir) {
+  const i = filtered.findIndex((x) => x.id === modalAsset.id);
+  const next = filtered[i + dir];
+  if (next) openModal(next);
+}
+document.addEventListener("keydown", async (e) => {
+  if (!modalAsset) return;
+  if (e.key === "Escape") closeModal();
+  else if (e.key === "ArrowLeft") stepModal(-1);
+  else if (e.key === "ArrowRight") stepModal(1);
+  else if (/^[1-5]$/.test(e.key)) { await saveDecision(modalAsset, { rating: Number(e.key) }); openModal(modalAsset); renderGallery(); }
+  else if (e.key.toLowerCase() === "f") { await saveDecision(modalAsset, { favorite: !decisionOf(modalAsset).favorite }); openModal(modalAsset); renderGallery(); }
+  else if (e.key.toLowerCase() === "a") { await saveDecision(modalAsset, { status: "approved" }); openModal(modalAsset); renderGallery(); }
+  else if (e.key.toLowerCase() === "r") { await saveDecision(modalAsset, { status: "rejected" }); openModal(modalAsset); renderGallery(); }
+});
+
+/* ---------- links de aprovacao ---------- */
+async function createShare(payload) {
+  try {
+    const data = await api("/api/shares", { method: "POST", body: JSON.stringify(payload) });
+    banner("Link criado com " + data.share.item_count + " itens. Copie o endereço agora, ele não aparece de novo. Quem tiver o link vê as miniaturas destes itens.", "ok");
+    return data;
+  } catch (err) {
+    banner("Não consegui criar o link: " + err.message, "error");
+    return null;
+  }
+}
+function showCreatedLink(box, data) {
+  if (!box) return;
+  box.innerHTML = `<div class="share-link-box">
+    <input type="text" readonly value="${esc(data.url)}" aria-label="Link de aprovação">
+    <button type="button" class="small" data-copy-link>Copiar link</button>
+    <span class="note">${data.share.item_count} itens, foto do momento${data.share.expires_at ? ", válido até " + esc(String(data.share.expires_at).slice(0, 10)) : ", sem validade"}. Revogável na aba Links.</span>
+  </div>`;
+  const input = box.querySelector("input");
+  box.querySelector("[data-copy-link]").onclick = async () => {
+    try { await navigator.clipboard.writeText(data.url); banner("Link copiado.", "ok"); }
+    catch (err) { input.select(); document.execCommand("copy"); banner("Link selecionado, copie com Ctrl+C.", "ok"); }
+  };
+}
+$("share-selection").addEventListener("click", async () => {
+  if (!selected.size) return;
+  const days = Number($("share-expiry").value);
+  const data = await createShare({
+    source_type: "selection", asset_ids: [...selected],
+    title: $("group-name").value.trim(), expires_in_days: days || undefined
+  });
+  if (data) showCreatedLink($("share-created"), data);
+});
+$("share-collection").addEventListener("click", async () => {
+  const col = $("f-collection").value;
+  if (!col) { banner("Escolha uma coleção no filtro primeiro, aí o link nasce dela inteira.", ""); return; }
+  const count = assets.filter((a) => assetCollection(a) === col).length;
+  if (!confirm("Gerar link da coleção " + col + " com " + count + " itens? Quem tiver o link vê as miniaturas destes itens sem login. É uma foto do momento e pode ser revogado depois.")) return;
+  const title = prompt("Título da página compartilhada:", col.split(" / ")[1] || col);
+  if (title === null) return;
+  const daysText = prompt("Validade em dias, ou deixe vazio pra sem validade:", "");
+  if (daysText === null) return;
+  const days = daysText.trim() ? Number(daysText) : 0;
+  if (daysText.trim() && (!Number.isInteger(days) || days < 1 || days > 365)) { banner("Validade precisa ser de 1 a 365 dias, ou vazia.", "error"); return; }
+  const data = await createShare({ source_type: "collection", collection: col, title: title.trim(), expires_in_days: days || undefined });
+  if (data) showCreatedLink($("share-created"), data);
+});
+async function renderLinks() {
+  const box = $("links-list");
+  try {
+    const data = await api("/api/shares");
+    const shares = data.shares || [];
+    if (!shares.length) {
+      box.innerHTML = '<p class="note">Nenhum link ainda. Selecione imagens na galeria, abra um grupo ou escolha uma coleção e gere o primeiro.</p>';
+      return;
+    }
+    box.innerHTML = shares.map((sh) => {
+      const dead = sh.revoked_at || (sh.expires_at && Date.parse(sh.expires_at) <= Date.now());
+      return `<div class="share-row" data-share="${esc(sh.id)}">
+        <div class="row" style="justify-content:space-between;">
+          <b>${esc(sh.title || sh.source_label)}</b>
+          <span class="note">${sh.revoked_at ? "Revogado" : dead ? "Expirado" : "Ativo"}</span>
+        </div>
+        <p class="note" style="margin:6px 0;">${esc(sh.source_label)} · ${sh.item_count} itens · criado em ${esc(String(sh.created_at).slice(0, 10))}${sh.expires_at ? " · válido até " + esc(String(sh.expires_at).slice(0, 10)) : " · sem validade"}</p>
+        <p class="note" style="margin:6px 0;"><b>${sh.approved}</b> aprovações · <b>${sh.rejected}</b> rejeições · <b>${sh.comments}</b> comentários · <b>${sh.reviewers}</b> pessoa(s)</p>
+        <div class="row">
+          <button type="button" class="ghost small" data-link-feedback>Ver retorno</button>
+          ${sh.revoked_at ? "" : '<button type="button" class="ghost small" data-link-revoke>Revogar link</button>'}
+        </div>
+        <div class="feedback-list hidden"></div>
+      </div>`;
+    }).join("");
+    box.querySelectorAll("[data-share]").forEach((row) => {
+      const id = row.dataset.share;
+      const fbBtn = row.querySelector("[data-link-feedback]");
+      fbBtn.onclick = async () => {
+        const list = row.querySelector(".feedback-list");
+        if (!list.classList.contains("hidden")) { list.classList.add("hidden"); return; }
+        list.innerHTML = "Carregando retorno...";
+        list.classList.remove("hidden");
+        try {
+          const data = await api("/api/shares/" + encodeURIComponent(id) + "/feedback");
+          const fb = data.feedback || [];
+          list.innerHTML = fb.length ? fb.map((f) => `<div>
+            <b>${esc(f.reviewer_name || "Sem nome")}</b> · ${esc(f.filename || "item")} ·
+            ${f.status === "approved" ? "aprovou" : f.status === "rejected" ? "rejeitou" : "comentou"}
+            ${f.comment ? "<br>" + esc(f.comment) : ""}
+            <br><span class="note">${esc(String(f.updated_at).slice(0, 16).replace("T", " "))}</span>
+          </div>`).join("") : "Nenhum retorno ainda neste link.";
+        } catch (err) { list.textContent = "Erro ao carregar o retorno: " + err.message; }
+      };
+      const revokeBtn = row.querySelector("[data-link-revoke]");
+      if (revokeBtn) revokeBtn.onclick = async () => {
+        if (!confirm("Revogar este link? Quem abrir depois vê que ele foi revogado. O retorno já recebido fica guardado.")) return;
+        try {
+          await api("/api/shares/" + encodeURIComponent(id), { method: "DELETE" });
+          banner("Link revogado.", "ok");
+          renderLinks();
+        } catch (err) { banner("Não consegui revogar: " + err.message, "error"); }
+      };
+    });
+  } catch (err) {
+    box.innerHTML = '<p class="note">Erro ao carregar os links: ' + esc(err.message) + "</p>";
+  }
+}
+
+/* ---------- pagina publica do link ---------- */
+let publicState = null;
+function reviewerId() {
+  let id = localStorage.getItem("bruma_reviewer_id");
+  if (!id) {
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem("bruma_reviewer_id", id);
+  }
+  return id;
+}
+async function bootPublic(shareToken) {
+  $("login-section").classList.add("hidden");
+  $("app-section").classList.add("hidden");
+  $("public-section").classList.remove("hidden");
+  document.querySelector(".tagline").textContent = "Galeria compartilhada pra sua avaliação.";
+  const nameInput = $("public-name");
+  nameInput.value = localStorage.getItem("bruma_reviewer_name") || "";
+  nameInput.addEventListener("input", () => localStorage.setItem("bruma_reviewer_name", nameInput.value.trim()));
+  try {
+    const res = await fetch(API + "/api/public/shares/" + encodeURIComponent(shareToken) +
+      "?reviewer_id=" + encodeURIComponent(reviewerId()));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Link inválido.");
+    publicState = { token: shareToken, items: data.items || [], mine: new Map() };
+    for (const f of data.my_feedback || []) publicState.mine.set(String(f.asset_id), f);
+    $("public-title").textContent = data.share.title || "Galeria compartilhada";
+    $("public-subtitle").textContent = data.share.source_label + " · " + publicState.items.length + " itens" +
+      (data.share.expires_at ? " · válido até " + String(data.share.expires_at).slice(0, 10) : "");
+    renderPublic();
+  } catch (err) {
+    $("public-title").textContent = "Este link não está disponível";
+    $("public-subtitle").textContent = err.message;
+    $("public-grid").innerHTML = "";
+  }
+}
+function renderPublic() {
+  const done = publicState.items.filter((a) => {
+    const f = publicState.mine.get(String(a.id));
+    return f && f.status !== "none";
+  }).length;
+  $("public-progress").textContent = done + " de " + publicState.items.length + " avaliados";
+  $("public-bar").style.width = (publicState.items.length ? Math.round(done / publicState.items.length * 100) : 0) + "%";
+  $("public-thanks").classList.toggle("hidden", !(publicState.items.length && done === publicState.items.length));
+  $("public-grid").innerHTML = publicState.items.map((a) => {
+    const f = publicState.mine.get(String(a.id)) || { status: "none", comment: "" };
+    const badge = f.status === "approved" ? '<span class="badge approved">Aprovado</span>'
+      : f.status === "rejected" ? '<span class="badge rejected">Rejeitado</span>' : "";
+    return `<article class="asset" data-public-id="${esc(a.id)}">
+      <div class="thumb">${badge}<span class="fallback">${esc(a.filename || "sem nome")}</span>
+        <img loading="lazy" alt="" src="${esc(thumbUrl(a))}" onerror="this.remove()"></div>
+      <div class="asset-body">
+        <div class="asset-name" title="${esc(a.filename || "")}">${esc(a.filename || "sem nome")}</div>
+        <div class="asset-path">${a.width ? a.width + "×" + a.height + " · " : ""}${fmtBytes(a.size_bytes)}</div>
+        <div class="actions">
+          <button type="button" data-p="ok" class="${f.status === "approved" ? "on-ok" : ""}">Aprovar</button>
+          <button type="button" data-p="bad" class="${f.status === "rejected" ? "on-bad" : ""}">Rejeitar</button>
+        </div>
+        <textarea rows="2" maxlength="1000" placeholder="Comentário, opcional" style="margin-top:8px;">${esc(f.comment || "")}</textarea>
+        <button type="button" class="ghost small" data-p="comment" style="margin-top:6px;">Enviar comentário</button>
+      </div>
+    </article>`;
+  }).join("");
+  $("public-grid").querySelectorAll("[data-public-id]").forEach((card) => {
+    card.querySelectorAll("[data-p]").forEach((btn) => btn.onclick = async () => {
+      const a = publicState.items.find((x) => String(x.id) === card.dataset.publicId);
+      const cur = publicState.mine.get(String(a.id)) || { status: "none", comment: "" };
+      const comment = card.querySelector("textarea").value.trim();
+      let status = cur.status;
+      if (btn.dataset.p === "ok") status = status === "approved" ? "none" : "approved";
+      if (btn.dataset.p === "bad") status = status === "rejected" ? "none" : "rejected";
+      btn.disabled = true;
+      try {
+        const res = await fetch(API + "/api/public/shares/" + encodeURIComponent(publicState.token) + "/feedback", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ asset_id: a.id, status, comment,
+            reviewer_id: reviewerId(), reviewer_name: $("public-name").value.trim() })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Erro ao enviar.");
+        publicState.mine.set(String(a.id), { asset_id: a.id, status, comment });
+        clearBanner();
+        renderPublic();
+      } catch (err) {
+        banner("Não consegui enviar sua avaliação: " + err.message, "error");
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+/* ---------- abas ---------- */
+function switchTab(name) {
+  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  for (const t of ["galeria", "triagem", "duplicatas", "saude", "links", "sync"]) {
+    $("tab-" + t).classList.toggle("hidden", t !== name);
+  }
+  if (name === "triagem") renderTriage();
+  if (name === "duplicatas") renderDuplicates();
+  if (name === "saude") renderHealth();
+  if (name === "links") renderLinks();
+}
+document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+function renderAll() { renderGallery(); }
+
+/* ---------- triagem ---------- */
+let triageQueue = [], triageIndex = 0, triageHistory = [];
+function renderTriage() {
+  if (!triageQueue.length) {
+    triageQueue = assets.filter((a) => decisionOf(a).status === "none" && isImageAsset(a) && LIVE_AREAS.includes(assetArea(a)));
+    triageIndex = 0;
+  }
+  const card = $("triage-card");
+  const a = triageQueue[triageIndex];
+  if (!a) {
+    card.innerHTML = `<h2>Triagem em dia</h2><p>Nada sem decisão na fila. ${triageHistory.length ? "Você decidiu " + triageHistory.length + " nesta sessão." : ""}</p>
+      ${triageHistory.length ? '<button type="button" id="triage-undo">Desfazer a última</button>' : ""}`;
+    const u = $("triage-undo"); if (u) u.onclick = triageUndo;
+    return;
+  }
+  card.innerHTML = `<div class="row" style="justify-content:space-between;">
+      <h2 style="margin:0;">Triagem rápida</h2>
+      <span class="note">${triageIndex + 1} de ${triageQueue.length} sem decisão</span></div>
+    <p class="note" style="margin-top:8px;">${esc(assetPath(a))}</p>
+    <img class="triage-img" alt="" src="${esc(thumbUrl(a, true))}" onerror="this.style.display='none'">
+    <div id="triage-stars" style="margin-top:10px;">${starsHtml(a)}</div>
+    <div class="triage-actions">
+      <button type="button" data-t="ok">Aprovar</button>
+      <button type="button" data-t="bad" class="ghost">Rejeitar</button>
+      <button type="button" data-t="fav" class="ghost">♥ Favoritar</button>
+      <button type="button" data-t="skip" class="ghost">Pular</button>
+    </div>
+    ${triageHistory.length ? '<div class="row" style="margin-top:14px;"><button type="button" class="ghost small" id="triage-undo">Desfazer a última</button></div>' : ""}`;
+  card.querySelectorAll("[data-t]").forEach((b) => b.onclick = async () => {
+    const act = b.dataset.t;
+    triageHistory.push({ asset: a, prev: { ...decisionOf(a) }, index: triageIndex });
+    if (act === "ok") await saveDecision(a, { status: "approved" });
+    if (act === "bad") await saveDecision(a, { status: "rejected" });
+    if (act === "fav") await saveDecision(a, { favorite: true, status: "approved" });
+    triageIndex++;
+    renderTriage(); renderGallery();
+  });
+  $("triage-stars").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-v]"); if (!b) return;
+    await saveDecision(a, { rating: Number(b.dataset.v) });
+    renderTriage();
+  });
+  const u = $("triage-undo"); if (u) u.onclick = triageUndo;
+}
+async function triageUndo() {
+  const last = triageHistory.pop();
+  if (!last) return;
+  await saveDecision(last.asset, { rating: last.prev.rating, favorite: last.prev.favorite, status: last.prev.status });
+  triageIndex = last.index;
+  renderTriage(); renderGallery();
+}
+
+/* ---------- duplicatas e saúde ---------- */
+function duplicateGroups() {
+  const by = new Map();
+  for (const a of assets) {
+    const key = a.md5_checksum || a.md5;
+    if (!key) continue;
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(a);
+  }
+  return [...by.entries()].filter(([, g]) => g.length > 1)
+    .map(([md5, g]) => {
+      const size = Math.max(...g.map((a) => a.size_bytes || a.size || 0));
+      return { md5, copies: g, size, reclaim: size * (g.length - 1) };
+    })
+    .sort((x, y) => y.reclaim - x.reclaim);
+}
+function suggestedKeep(g) {
+  const rank = (a) => {
+    const area = assetArea(a);
+    let score = LIVE_AREAS.includes(area) ? 0 : 100;
+    if ((assetPath(a)).includes("Playbook takeout")) score += 50;
+    if ((assetPath(a)).includes("Copy of")) score += 10;
+    return score;
+  };
+  return [...g.copies].sort((x, y) => rank(x) - rank(y)
+    || String(x.modified_at || "").localeCompare(String(y.modified_at || "")))[0];
+}
+function dupDecision(g) { return dupDecisions.get(g.md5) || null; }
+function cleanupQueue(groups) {
+  const items = [];
+  for (const g of groups) {
+    const d = dupDecision(g);
+    if (!d || d.status !== "decided" || !d.keep_asset_id) continue;
+    const keep = g.copies.find((a) => String(a.id) === String(d.keep_asset_id));
+    if (!keep) continue;
+    for (const a of g.copies) if (String(a.id) !== String(d.keep_asset_id)) {
+      items.push({ md5: g.md5, keep, remove: a });
+    }
+  }
+  return items;
+}
+function shortPath(a) {
+  const parts = assetPath(a).split("/").filter(Boolean);
+  if (parts.length <= 4) return assetPath(a);
+  return parts.slice(0, 3).join(" / ") + " / ... / " + parts.slice(-2).join(" / ");
+}
+function fmtDate(a) {
+  const raw = a.modified_at || a.created_at || "";
+  const d = new Date(raw);
+  return isNaN(d) ? "data desconhecida" : d.toLocaleDateString("pt-BR");
+}
+async function saveDupDecision(g, keepId, status) {
+  if (status === "none") dupDecisions.delete(g.md5);
+  else dupDecisions.set(g.md5, { md5_checksum: g.md5, keep_asset_id: keepId, status });
+  backupDupDecisions();
+  renderDuplicates();
+  try {
+    if (status === "none") await api("/api/duplicates/decisions/" + encodeURIComponent(g.md5), { method: "DELETE" });
+    else await api("/api/duplicates/decisions/" + encodeURIComponent(g.md5), {
+      method: "PUT", body: JSON.stringify({ keep_asset_id: keepId, status })
+    });
+  } catch (err) {
+    banner("Decisão guardada neste navegador, mas não salvou no servidor: " + err.message, "error");
+  }
+}
+function downloadFile(name, text, type) {
+  const blob = new Blob([text], { type });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);
+}
+function renderDuplicates() {
+  const all = duplicateGroups();
+  const card = $("dup-card");
+  if (!assets.some((a) => a.md5_checksum || a.md5)) {
+    card.innerHTML = `<h2>Duplicatas</h2><p>Seu catálogo ainda não tem a impressão de conteúdo dos arquivos. Rode uma sincronização nova na aba Sincronização pra esta tela funcionar.</p>`;
+    return;
+  }
+  const extra = all.reduce((s, g) => s + g.copies.length - 1, 0);
+  const reclaim = all.reduce((s, g) => s + g.reclaim, 0);
+  const queue = cleanupQueue(all);
+  const queueBytes = queue.reduce((s, i) => s + (i.remove.size_bytes || i.remove.size || 0), 0);
+  const resolved = all.filter((g) => { const d = dupDecision(g); return d && d.status === "decided"; }).length;
+  const skipped = all.filter((g) => { const d = dupDecision(g); return d && d.status === "skipped"; }).length;
+
+  const f = dupFilters;
+  let list = all.filter((g) => {
+    const d = dupDecision(g);
+    if (f.state === "pending" && d) return false;
+    if (f.state === "decided" && (!d || d.status !== "decided")) return false;
+    if (f.state === "skipped" && (!d || d.status !== "skipped")) return false;
+    if (f.area !== "all" && !g.copies.some((a) => assetArea(a) === f.area)) return false;
+    if (f.type !== "all" && !g.copies.some((a) => assetInType(a, f.type))) return false;
+    if (f.q && !g.copies.some((a) => assetPath(a).toLowerCase().includes(f.q))) return false;
+    return true;
+  });
+  const by = {
+    reclaim: (x, y) => y.reclaim - x.reclaim,
+    copies: (x, y) => y.copies.length - x.copies.length || y.reclaim - x.reclaim,
+    name: (x, y) => (x.copies[0].filename || "").localeCompare(y.copies[0].filename || ""),
+    size: (x, y) => y.size - x.size
+  };
+  list.sort(by[f.sort] || by.reclaim);
+
+  const typeOptions = [["all", "Todos os tipos"], ["images", "Imagens"], ["vector", "Vetor"],
+    ["photoshop", "Photoshop"], ["illustrator", "Illustrator"], ["pdf", "PDF"], ["video", "Vídeo"],
+    ["code", "Código"], ["fonts", "Fontes"], ["archives", "Compactados"], ["other", "Outros"]];
+  const areaOptions = [["all", "Todas as áreas"], ["01_Projects", "01_Projects"], ["02_Areas", "02_Areas"],
+    ["03_Resources", "03_Resources"], ["04_Archive", "04_Archive"]];
+
+  card.innerHTML = `<h2>Duplicatas exatas, decidindo vendo</h2>
+    <p><b>${all.length}</b> grupos · <b>${extra}</b> cópias extras · <b>${fmtBytes(reclaim)}</b> recuperáveis ·
+    <b>${resolved}</b> resolvidos · <b>${skipped}</b> pulados</p>
+    <p class="note">Você escolhe qual cópia fica e as outras entram na fila de limpeza. <b>Este site não apaga nada do Drive</b>,
+    porque o acesso aqui é somente leitura. A fila é aprovada com o Jake e executada depois com conferência visual em lote,
+    sempre pra lixeira do Drive, reversível, nunca exclusão permanente. Ampliar a permissão do Google pra apagar direto daqui é uma decisão separada.</p>
+
+    <div class="queue-box">
+      <h3>Fila de limpeza: ${queue.length} arquivos · ${fmtBytes(queueBytes)} marcados</h3>
+      <p class="note">${queue.length
+        ? "Exporte ou copie o resumo e mande pro Jake aprovar e executar a lixeira com conferência visual em lote."
+        : "Nada marcado ainda. Escolha a cópia que fica num grupo abaixo e as outras entram aqui."}</p>
+      <div class="dup-actions">
+        <button type="button" id="dup-export-json" ${queue.length ? "" : "disabled"}>Exportar fila JSON</button>
+        <button type="button" id="dup-export-csv" class="ghost" ${queue.length ? "" : "disabled"}>Exportar fila CSV</button>
+        <button type="button" id="dup-copy-summary" class="ghost" ${queue.length ? "" : "disabled"}>Copiar resumo pro Jake</button>
+      </div>
+      <p class="note" id="dup-copy-status" style="margin-top:8px;"></p>
+    </div>
+
+    <div class="toolbar">
+      <input id="dup-q" type="search" placeholder="Buscar por nome ou caminho" value="${esc(f.q)}">
+      <select id="dup-state" aria-label="Estado">
+        <option value="pending" ${f.state === "pending" ? "selected" : ""}>Pendentes</option>
+        <option value="all" ${f.state === "all" ? "selected" : ""}>Todos</option>
+        <option value="decided" ${f.state === "decided" ? "selected" : ""}>Resolvidos</option>
+        <option value="skipped" ${f.state === "skipped" ? "selected" : ""}>Pulados</option>
+      </select>
+      <select id="dup-area" aria-label="Área">${areaOptions.map(([v, l]) =>
+        `<option value="${v}" ${f.area === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="dup-type" aria-label="Tipo">${typeOptions.map(([v, l]) =>
+        `<option value="${v}" ${f.type === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="dup-sort" aria-label="Ordenar">
+        <option value="reclaim" ${f.sort === "reclaim" ? "selected" : ""}>Ordenar: recuperável</option>
+        <option value="copies" ${f.sort === "copies" ? "selected" : ""}>Ordenar: mais cópias</option>
+        <option value="size" ${f.sort === "size" ? "selected" : ""}>Ordenar: tamanho</option>
+        <option value="name" ${f.sort === "name" ? "selected" : ""}>Ordenar: nome</option>
+      </select>
+    </div>
+    <p class="note">${list.length} grupos neste filtro. Mostrando ${Math.min(dupVisible, list.length)}.</p>
+    <div id="dup-list">${list.slice(0, dupVisible).map((g) => dupGroupHtml(g)).join("") ||
+      '<p class="note">Nenhum grupo neste filtro. Afrouxe a busca ou mude o estado.</p>'}</div>
+    ${list.length > dupVisible ? '<div class="row" style="justify-content:center;"><button type="button" id="dup-more" class="ghost">Mostrar mais grupos</button></div>' : ""}`;
+
+  const wire = (id, key, isSearch) => {
+    const el = $(id); if (!el) return;
+    el.addEventListener(isSearch ? "input" : "change", () => {
+      dupFilters[key] = isSearch ? el.value.trim().toLowerCase() : el.value;
+      dupVisible = 30; renderDuplicates();
+      if (isSearch) { const n = $("dup-q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+    });
+  };
+  wire("dup-q", "q", true); wire("dup-state", "state"); wire("dup-area", "area");
+  wire("dup-type", "type"); wire("dup-sort", "sort");
+  const more = $("dup-more"); if (more) more.onclick = () => { dupVisible += 30; renderDuplicates(); };
+
+  const rows = queue.map((i) => ({
+    md5: i.md5,
+    manter_drive_id: i.keep.provider_file_id, manter_caminho: assetPath(i.keep),
+    limpar_drive_id: i.remove.provider_file_id, limpar_nome: i.remove.filename,
+    limpar_caminho: assetPath(i.remove), tamanho_bytes: i.remove.size_bytes || i.remove.size || 0
+  }));
+  const ej = $("dup-export-json"); if (ej) ej.onclick = () =>
+    downloadFile("bruma-fila-limpeza.json", JSON.stringify(rows, null, 2), "application/json");
+  const ec = $("dup-export-csv"); if (ec) ec.onclick = () => {
+    const head = "md5,manter_drive_id,manter_caminho,limpar_drive_id,limpar_nome,limpar_caminho,tamanho_bytes";
+    const cell = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+    downloadFile("bruma-fila-limpeza.csv",
+      head + "\n" + rows.map((r) => Object.values(r).map(cell).join(",")).join("\n"), "text/csv");
+  };
+  const cs = $("dup-copy-summary"); if (cs) cs.onclick = async () => {
+    const text = "Jake, aprovei a fila de limpeza de duplicatas do Bruma: " + queue.length +
+      " arquivos, " + fmtBytes(queueBytes) + " marcados, de " + resolved + " grupos resolvidos. " +
+      "Executa a lixeira com conferência visual em lote, só lixeira reversível. A lista completa está exportada do Bruma.";
+    try { await navigator.clipboard.writeText(text); $("dup-copy-status").textContent = "Resumo copiado. Cola no chat com o Jake."; }
+    catch (err) { $("dup-copy-status").textContent = text; }
+  };
+
+  card.querySelectorAll("[data-dup]").forEach((btn) => {
+    btn.onclick = () => {
+      const g = all.find((x) => x.md5 === btn.dataset.md5);
+      if (!g) return;
+      const act = btn.dataset.dup;
+      if (act === "keep") saveDupDecision(g, btn.dataset.id, "decided");
+      if (act === "skip") saveDupDecision(g, null, "skipped");
+      if (act === "undo") saveDupDecision(g, null, "none");
+      if (act === "open") {
+        const a = g.copies.find((x) => String(x.id) === btn.dataset.id);
+        if (a) openModal(a);
+      }
+    };
+  });
+}
+function dupGroupHtml(g) {
+  const d = dupDecision(g);
+  const suggested = suggestedKeep(g);
+  const keepId = d && d.status === "decided" ? String(d.keep_asset_id) : String(suggested.id);
+  const hero = g.copies.find((a) => String(a.id) === keepId) || suggested;
+  const stateTag = !d ? '<span class="dup-tag">Pendente</span>'
+    : d.status === "decided" ? '<span class="dup-tag keep">Resolvido, outras na fila</span>'
+    : '<span class="dup-tag">Pulado</span>';
+  const copies = g.copies.map((a) => {
+    const isKeep = String(a.id) === keepId;
+    const marked = d && d.status === "decided" && !isKeep;
+    const driveLink = a.provider_file_id
+      ? "https://drive.google.com/file/d/" + encodeURIComponent(a.provider_file_id) + "/view" : "#";
+    return `<div class="dup-copy ${d && d.status === "decided" ? (isKeep ? "keep" : "marked") : ""}">
+      <div class="thumb" data-dup="open" data-md5="${esc(g.md5)}" data-id="${esc(a.id)}" role="button" tabindex="0" title="Ampliar">
+        <span class="fallback">${esc((assetExt(a) || "arquivo").toUpperCase())}<br>${esc(a.filename || "")}</span>
+        <img loading="lazy" alt="" src="${esc(thumbUrl(a))}" onerror="this.remove()">
+      </div>
+      ${isKeep && String(suggested.id) === String(a.id) && !d ? '<span class="dup-tag keep">Sugerida pra ficar</span>' : ""}
+      ${d && d.status === "decided" ? (isKeep
+        ? '<span class="dup-tag keep">Fica</span>' : '<span class="dup-tag marked">Marcada pra limpeza</span>') : ""}
+      <div class="where">${esc(assetArea(a))} · ${esc(assetCollection(a))}</div>
+      <div class="path" title="${esc(assetPath(a))}">${esc(shortPath(a))}</div>
+      <div class="meta">${fmtBytes(a.size_bytes ?? a.size)} · ${fmtDate(a)}${a.width ? " · " + a.width + "×" + a.height : ""}</div>
+      <div class="dup-actions" style="margin-top:0;">
+        <button type="button" class="small" data-dup="keep" data-md5="${esc(g.md5)}" data-id="${esc(a.id)}">
+          ${d && d.status === "decided" && isKeep ? "Esta fica ✓" : "Manter esta, marcar as outras"}</button>
+        <button type="button" class="ghost small" data-dup="open" data-md5="${esc(g.md5)}" data-id="${esc(a.id)}">Ampliar</button>
+        <a class="note" href="${esc(driveLink)}" target="_blank" rel="noopener">Abrir no Drive</a>
+      </div>
+    </div>`;
+  }).join("");
+  return `<article class="dup-group">
+    <div class="dup-head">
+      <div class="dup-hero" data-dup="open" data-md5="${esc(g.md5)}" data-id="${esc(hero.id)}" role="button" tabindex="0" title="Ampliar">
+        <span class="fallback">${esc((assetExt(hero) || "arquivo").toUpperCase())}<br>${esc(hero.filename || "")}</span>
+        <img loading="lazy" alt="" src="${esc(thumbUrl(hero, true))}" onerror="this.remove()">
+      </div>
+      <div>
+        ${stateTag}
+        <h3 style="font-size:17px; word-break:break-word;">${esc(hero.filename || "sem nome")}</h3>
+        <p class="note" style="margin:0;">${g.copies.length} cópias idênticas · ${fmtBytes(g.size)} cada ·
+        <b>${fmtBytes(g.reclaim)} recuperáveis</b> mantendo uma. Sugerida pra ficar: a de área viva fora de 04_Archive.</p>
+        <div class="dup-actions">
+          ${d ? `<button type="button" class="ghost" data-dup="undo" data-md5="${esc(g.md5)}">Desfazer decisão</button>`
+              : `<button type="button" class="ghost" data-dup="skip" data-md5="${esc(g.md5)}">Pular este grupo</button>`}
+        </div>
+      </div>
+    </div>
+    <div class="dup-copies">${copies}</div>
+  </article>`;
+}
+
+function renderHealth() {
+  const wrap = $("health-wrap");
+  const totalBytes = assets.reduce((s, a) => s + (a.size_bytes || a.size || 0), 0);
+  const hasSize = assets.some((a) => a.size_bytes || a.size);
+  const byArea = new Map();
+  for (const a of assets) {
+    const area = assetArea(a);
+    const cur = byArea.get(area) || { files: 0, bytes: 0 };
+    cur.files++; cur.bytes += a.size_bytes || a.size || 0;
+    byArea.set(area, cur);
+  }
+  const archive = byArea.get("04_Archive") || { files: 0, bytes: 0 };
+  const archivePct = totalBytes ? Math.round(archive.bytes / totalBytes * 100) : 0;
+  const groups = duplicateGroups();
+  const reclaim = groups.reduce((s, g) => s + g.reclaim, 0);
+  const noThumb = assets.filter((a) => !a.thumbnail_url && !a.provider_file_id).length;
+  const decided = assets.filter((a) => decisionOf(a).status !== "none").length;
+  const decidedPct = assets.length ? Math.round(decided / assets.length * 100) : 0;
+  const largest = [...assets].sort((x, y) => (y.size_bytes || y.size || 0) - (x.size_bytes || x.size || 0)).slice(0, 15);
+  const dot = (level) => `<span class="dot ${level}"></span>`;
+  wrap.innerHTML = `
+    <div class="health-grid">
+      <div class="health-card"><h3>${dot(hasSize ? "ok" : "warn")}Tamanho do catálogo</h3>
+        <div class="big">${hasSize ? fmtBytes(totalBytes) : "sem dados"}</div>
+        <p class="note">${assets.length} arquivos sincronizados.${hasSize ? "" : " Rode uma sincronização nova pra trazer tamanhos."}</p></div>
+      <div class="health-card"><h3>${dot(archivePct > 60 ? "bad" : archivePct > 35 ? "warn" : "ok")}Arquivo morto</h3>
+        <div class="big">${fmtBytes(archive.bytes)}</div>
+        <p class="note">${archivePct}% do total está em 04_Archive (${archive.files} arquivos).</p></div>
+      <div class="health-card"><h3>${dot(reclaim > 10e9 ? "bad" : reclaim > 1e9 ? "warn" : "ok")}Duplicatas</h3>
+        <div class="big">${fmtBytes(reclaim)}</div>
+        <p class="note">${groups.length} grupos recuperáveis. <a href="#" id="health-dup">Ver duplicatas</a></p></div>
+      <div class="health-card"><h3>${dot(decidedPct > 60 ? "ok" : decidedPct > 20 ? "warn" : "bad")}Decisões</h3>
+        <div class="big">${decidedPct}%</div>
+        <p class="note">${decided} de ${assets.length} avaliadas. <a href="#" id="health-triage">Abrir triagem</a></p></div>
+      <div class="health-card"><h3>${dot(noThumb ? "warn" : "ok")}Sem miniatura</h3>
+        <div class="big">${noThumb}</div>
+        <p class="note">Arquivos que o Drive não gera prévia.</p></div>
+    </div>
+    <div class="card"><h2>Por área</h2>
+      <table><tr><th>Área</th><th>Arquivos</th><th>Tamanho</th></tr>
+      ${[...byArea.entries()].sort((x, y) => y[1].bytes - x[1].bytes)
+        .map(([area, v]) => `<tr><td><b>${esc(area)}</b></td><td>${v.files}</td><td>${fmtBytes(v.bytes)}</td></tr>`).join("")}
+      </table></div>
+    <div class="card"><h2>Maiores arquivos</h2>
+      <table><tr><th>Arquivo</th><th>Tamanho</th><th>Caminho</th></tr>
+      ${largest.map((a) => `<tr><td><b>${esc(a.filename || "")}</b></td><td>${fmtBytes(a.size_bytes ?? a.size)}</td><td>${esc(assetPath(a))}</td></tr>`).join("")}
+      </table>
+      <p class="note">Fila de limpeza sugerida: primeiro os gigantes do arquivo morto, depois as duplicatas. A limpeza em si, com conferência visual, fica na versão do Muse nesta fase.</p>
+    </div>`;
+  const d = $("health-dup"); if (d) d.onclick = (e) => { e.preventDefault(); switchTab("duplicatas"); };
+  const t = $("health-triage"); if (t) t.onclick = (e) => { e.preventDefault(); switchTab("triagem"); };
+}
+
+/* ---------- sincronização ---------- */
+function setSync(pct, label) {
+  $("sync-progress").classList.remove("hidden");
+  $("sync-bar").style.width = Math.min(100, pct) + "%";
+  $("sync-label").textContent = label;
+}
+$("sync-btn").addEventListener("click", async () => {
+  const folderId = $("folder-id").value.trim();
+  const btn = $("sync-btn");
+  if (!folderId) { log("Cole o ID de uma pasta do Drive primeiro."); return; }
+  btn.disabled = true;
+  let queue = null, folders = 0, saved = 0, rounds = 0;
+  try {
+    while (true) {
+      const data = await api("/api/sync", {
+        method: "POST",
+        body: JSON.stringify(queue ? { folder_id: folderId, queue } : { folder_id: folderId })
+      });
+      rounds++;
+      folders += data.folders_scanned || 0;
+      saved += data.files_saved || 0;
+      queue = data.queue || [];
+      const pending = queue.length;
+      setSync(data.done ? 100 : Math.min(95, 5 + Math.round(folders / Math.max(folders + pending, 1) * 90)),
+        saved + " arquivos salvos · " + folders + " pastas varridas" + (pending ? " · " + pending + " na fila" : ""));
+      if (data.done) break;
+      if (rounds > 5000) throw new Error("A varredura passou do limite de lotes. Rode de novo pra continuar de onde parou.");
+    }
+    log("Sincronização concluída. " + saved + " arquivos de " + folders + " pastas salvos no catálogo.");
+    triageQueue = [];
+    await loadCatalog();
+    switchTab("galeria");
+  } catch (err) {
+    log("A sincronização parou: " + err.message);
+    banner("A sincronização parou no meio. O que já entrou ficou salvo. Toque em Sincronizar pasta de novo pra continuar.", "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* ---------- exportar ---------- */
+$("export-btn").addEventListener("click", () => {
+  const rows = assets.map((a) => {
+    const d = decisionOf(a);
+    return { drive_id: a.provider_file_id, nome: a.filename, caminho: assetPath(a),
+      estrelas: d.rating, favorita: d.favorite, status: d.status };
+  }).filter((r) => r.estrelas || r.favorita || r.status !== "none");
+  const blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "bruma-decisoes.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
 </script>
 </body>
 </html>

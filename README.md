@@ -1,104 +1,127 @@
 # Bruma
 
-Bruma is a lightweight gallery and Google Drive synchronization interface.
+Ferramenta pessoal do Gui (Studio GH): todas as imagens de uma pasta do
+Google Drive e das subpastas numa galeria achatada única, com estrelas,
+favoritos, aprovação, triagem rápida, duplicatas exatas e Saúde do Drive.
+Os arquivos nunca mudam de lugar. O Drive é somente leitura nesta versão:
+mandar pra lixeira continua na versão do Muse. Os grupos são virtuais,
+guardados no D1: pilha de versões da mesma obra, sem tocar no Drive.
+Links de aprovação abrem sem login pra pessoa aprovar, rejeitar e
+comentar os itens compartilhados. Duplicatas são decididas vendo:
+escolhe a cópia que fica, as outras entram numa fila de limpeza
+exportável, aprovada com o Jake e executada na lixeira do Drive com
+conferência visual em lote. O site nunca apaga do Drive.
 
-## Architecture
+## Arquitetura
 
-- Frontend: GitHub Pages at https://studio-gh.github.io/bruma/
-- API: Cloudflare Worker at https://bruma-api.studio-gh.workers.dev
-- Database: Cloudflare D1
-- Identity and Drive access: Google OAuth 2.0
-- Google access and refresh tokens are encrypted in the Worker using TOKEN_ENCRYPTION_KEY.
+- Frontend: GitHub Pages em https://studio-gh.github.io/bruma/
+  (`index.html`, arquivo único, sem dados do Drive embutidos)
+- API: Cloudflare Worker `bruma-api` em
+  https://bruma-api.studio-gh.workers.dev (`worker/index.js`)
+- Banco: Cloudflare D1 `bruma-db` (binding `DB`)
+- Login e Drive: Google OAuth 2.0 direto no Worker, escopo
+  `openid email profile drive.readonly`, `access_type=offline`.
+  Tokens do Google ficam criptografados no D1 (AES-GCM) e o Worker renova
+  o acesso sozinho com o refresh token. Sessão própria com token Bearer.
+- Custo: planos gratuitos do GitHub Pages e do Cloudflare. Sem pausa por
+  inatividade.
 
-## Worker routes
+## Rotas do Worker
 
-- GET /health
-- GET /auth/google
-- GET /auth/google/callback
-- POST /auth/exchange
-- GET /auth/me
-- POST /auth/logout
-- GET /api/galleries
-- GET /api/galleries/:id/assets
-- POST /api/sync
-- DELETE /api/galleries/:id
+- `GET /health` (público, confere o D1)
+- `GET /auth/google`, `GET /auth/google/callback`
+- `POST /auth/exchange`, `GET /auth/me`, `POST /auth/logout`
+- `GET /api/galleries`, `GET /api/galleries/:id/assets`,
+  `DELETE /api/galleries/:id`
+- `GET /api/assets?limit=&offset=` (catálogo do usuário com as avaliações)
+- `GET /api/annotations`, `PUT /api/annotations/:assetId`
+  (`rating` 0 a 5, `favorite`, `status` none/approved/rejected)
+- `GET /api/groups`, `POST /api/groups` (`{name, description, asset_ids}`),
+  `PUT /api/groups/:id` (nome, descrição, capa), `DELETE /api/groups/:id`
+  (desfaz o grupo, não apaga arquivos), `POST /api/groups/:id/items`,
+  `DELETE /api/groups/:id/items/:assetId`, `PUT /api/groups/:id/order`.
+  Um arquivo pertence a no máximo um grupo.
+- `POST /api/shares` (dono): cria link a partir de seleção
+  (`{source_type: "selection", asset_ids}`), grupo
+  (`{source_type: "group", group_id}`) ou coleção
+  (`{source_type: "collection", collection: "Área / Coleção"}`), com
+  `title` e `expires_in_days` opcionais. O link é um snapshot: os itens
+  ficam congelados no momento da criação e mudanças posteriores na
+  coleção ou no grupo não entram nele. Só o hash do token fica no banco,
+  o endereço completo aparece uma única vez, na criação.
+  `GET /api/shares` lista com contagens, `GET /api/shares/:id/feedback`
+  mostra o retorno por item e por pessoa, `DELETE /api/shares/:id`
+  revoga. Sem teto de links.
+- `GET /api/public/shares/:token` e
+  `POST /api/public/shares/:token/feedback` (público, sem login): só os
+  itens daquele link, sem caminho do Drive. Quem tem o link vê as
+  miniaturas daqueles itens. Link revogado ou expirado responde erro
+  claro. Aprovar, rejeitar e comentar por item, com nome opcional.
+- `GET /api/duplicates/decisions`, `PUT /api/duplicates/decisions/:md5`
+  (`{keep_asset_id, status}` decided ou skipped), `DELETE` desfaz.
+  Decisão por grupo de md5 idêntico, validada contra o workspace.
+- `POST /api/sync` (`{folder_id}` na primeira chamada, depois
+  `{folder_id, queue}` até `done: true`). Varre em lotes de pastas pra
+  respeitar o limite de subrequests do Worker, salva todos os arquivos
+  (não só imagens) com caminho, tamanho, md5 e data de modificação.
 
-## Required Worker variables
+## Banco
 
-Text variables:
-- APP_ORIGIN=https://studio-gh.github.io
-- APP_URL=https://studio-gh.github.io/bruma/
-- WORKER_URL=https://bruma-api.studio-gh.workers.dev
+Tabelas existentes: `users`, `workspaces`, `oauth_states`, `auth_codes`,
+`sessions`, `cloud_connections`, `galleries`, `assets`.
 
-Secrets:
-- GOOGLE_CLIENT_ID
-- GOOGLE_CLIENT_SECRET
-- TOKEN_ENCRYPTION_KEY
+A migração `migrations/0002_annotations_assets.sql` é idempotente e
+aditiva: cria `annotations` (avaliação por usuário e arquivo) e os índices,
+e o Worker adiciona as colunas `path`, `size_bytes`, `md5_checksum` e
+`modified_at` em `assets` na primeira requisição, conferindo antes via
+PRAGMA. Nada é apagado. Rodar o SQL na mão no D1 também funciona.
 
-D1 binding:
-- DB
+A migração `migrations/0003_groups.sql` cria `groups` e `group_items`
+(ordem dos itens, capa, nome e descrição), também idempotente e aplicada
+pelo Worker na primeira requisição. Health responde `version: "d1-v3"`.
 
-## Google OAuth configuration
+A migração `migrations/0004_shares.sql` cria `shares`, `share_items` e
+`share_feedback`, idempotente e aplicada pelo Worker na primeira
+requisição. Health responde `version: "d1-v4"`.
 
-Authorized JavaScript origin:
-- https://studio-gh.github.io
+## Variáveis do Worker
 
-Authorized redirect URI:
-- https://bruma-api.studio-gh.workers.dev/auth/google/callback
+Texto (já no `wrangler.jsonc`):
 
-Enable the Google Drive API in the Google Cloud project.
+- `APP_ORIGIN=https://studio-gh.github.io`
+- `APP_URL=https://studio-gh.github.io/bruma/`
+- `WORKER_URL=https://bruma-api.studio-gh.workers.dev`
 
-## D1 database
+Secrets (só no painel do Cloudflare, nunca no repositório):
 
-The Worker expects these tables and columns:
+- `GOOGLE_CLIENT_ID` (termina em `.apps.googleusercontent.com`)
+- `GOOGLE_CLIENT_SECRET`
+- `TOKEN_ENCRYPTION_KEY`
 
-- users(id, google_id, email, name, created_at)
-- workspaces(id, owner_id, name, created_at)
-- oauth_states(state_hash, expires_at, created_at)
-- auth_codes(code_hash, user_id, expires_at, created_at)
-- sessions(id, user_id, token_hash, expires_at, created_at)
-- cloud_connections(id, workspace_id, provider, access_token_encrypted, refresh_token_encrypted, token_expires_at, created_at, updated_at)
-- galleries(id, workspace_id, cloud_connection_id, title, slug, folder_id, created_at, updated_at)
-- assets(id, gallery_id, provider_file_id, filename, thumbnail_url, width, height, mime_type, created_at, updated_at)
+## Google OAuth
 
-The existing D1 schema should be checked before any production deployment. Do not apply destructive migrations.
+- Origem JavaScript autorizada: `https://studio-gh.github.io`
+- URI de redirecionamento autorizada:
+  `https://bruma-api.studio-gh.workers.dev/auth/google/callback`
+- API do Google Drive ativada no projeto.
+- App em modo de teste: só contas cadastradas como testadoras entram.
 
-## Deployment safety
+## Publicação
 
-Do not deploy until:
-1. The actual D1 database ID has been copied into wrangler.jsonc.
-2. The existing D1 schema has been checked against the expected columns above.
-3. Worker JavaScript syntax and SQL statements have been tested.
-4. The frontend is deployed and points to the Worker.
-5. OAuth login, session restore/logout and a test Drive folder sync pass.
+1. Merge desta PR publica o frontend no GitHub Pages.
+2. O Worker é publicado à parte: `wrangler deploy` com login na conta, ou
+   colando `worker/index.js` no editor do painel do Cloudflare.
+   Publicar o Worker novo não apaga variáveis, secrets nem o D1.
+3. Conferir `GET /health` respondendo `version: "d1-v4"`.
+4. Abrir o site, entrar com o Google e sincronizar a pasta
+   `01_Studio GH` (`1TUPpPJkNPq4yA69L4vRMuXu5P5slNYkk`).
 
-The repository's migration branch is intended for review before merging into main.
+## Testes
 
+`npm test` roda os testes de contrato entre frontend e Worker.
 
-## Manual Worker deployment (current setup)
-
-The Cloudflare Worker is currently edited and deployed manually in the Cloudflare dashboard. The GitHub repository branch does not automatically publish Worker code.
-
-Important distinction:
-- "Version saved" means the editor saved a version; it does not prove the new version serves production traffic.
-- A deployment row marked "Ready" confirms the version is prepared, but the live response must be checked to confirm the active code.
-- The live health endpoint for the revised Worker should return:
-  `{"app":"Bruma API","status":"online","database":"connected","version":"d1-v1"}`
-- If it returns only `{"app":"Bruma API","status":"online"}`, the serving Worker is still running the previous health handler. Do not proceed to OAuth tests.
-
-### Recommended manual deployment verification
-1. In Cloudflare, open Workers & Pages → bruma-api → Edit code.
-2. Confirm the editor contains the complete `worker/index.js` from this branch.
-3. Save the version, then deploy it to Production.
-4. Open `https://bruma-api.studio-gh.workers.dev/health?check=<new-value>` in a fresh tab.
-5. Confirm the response contains `database: connected` and `version: d1-v1`.
-6. Only then test Google OAuth and Drive sync.
-
-The Cloudflare dashboard currently shows the production D1 binding named `DB` pointing to `bruma-db`, and the required runtime variables/secrets are present. Do not recreate these.
-
-
-## Health route comparison reference
-
-In the current `worker/index.js` on `migration/cloudflare-api`, the complete `/health` route is at lines 338–348 (1-based). It runs `SELECT 1 AS ok` through the D1 binding and returns `database: connected` and `version: d1-v1`.
-
-When comparing the Cloudflare editor, inspect this exact route (not a guessed line range). The live endpoint previously returned only `{"app":"Bruma API","status":"online"}`, which is the old response shape. This proves the live response handler differs from the source route above, but does not identify whether the editor save was omitted, the deployment used a different editor buffer, or a different deployed script/version was routed.
+A migração `migrations/0005_duplicate_decisions.sql` cria
+`duplicate_decisions`, idempotente e aplicada pelo Worker na primeira
+requisição. Se a cota diária de escrita do D1 gratuito estiver estourada,
+a criação adia sozinha e as decisões ficam no navegador até sincronizar.
+Health responde `version: "d1-v5"`.

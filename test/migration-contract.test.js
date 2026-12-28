@@ -76,7 +76,7 @@ test("schema migration is idempotent and additive", () => {
 test("worker health route checks D1 and returns a build marker", () => {
   assert.match(worker, /SELECT 1 AS ok/);
   assert.match(worker, /database: "connected"/);
-  assert.match(worker, /build: "bruma-(grupos|links|duplicatas)-/);
+  assert.match(worker, /build: "bruma-(grupos|links|duplicatas|albuns-tags)-/);
 });
 
 test("frontend handles Google OAuth cancellation and provider errors", () => {
@@ -109,7 +109,7 @@ test("virtual groups live in D1, never in Drive", () => {
   assert.ok(worker.includes("groups\\/([^/]+)\\/order"));
   assert.ok(worker.includes("groups\\/([^/]+)\\/items"));
   assert.match(worker, /already belong to another group/);
-  assert.match(worker, /version: "d1-v[345]"/);
+  assert.match(worker, /version: "d1-v[3456]"/);
 });
 
 test("frontend groups as a version stack with side panel", () => {
@@ -132,7 +132,7 @@ test("approval links are snapshots with hashed tokens", () => {
   assert.doesNotMatch(sharesMigration, /DROP TABLE|DELETE FROM/i);
   assert.match(worker, /digest\(publicToken\)/);
   assert.match(worker, /source_type must be selection, group or collection/);
-  assert.match(worker, /version: "d1-v[45]"/);
+  assert.match(worker, /version: "d1-v[456]"/);
 });
 
 test("public share endpoints expose only shared items", () => {
@@ -165,8 +165,8 @@ test("duplicate decisions live in D1, cleanup stays out of the site", () => {
   assert.ok(worker.includes('"/api/duplicates/decisions"'));
   assert.ok(worker.includes("duplicates\\/decisions\\/([^/]+)"));
   assert.match(worker, /A copia escolhida nao pertence a este grupo/);
-  assert.match(worker, /version: "d1-v5"/);
-  assert.match(worker, /build: "bruma-duplicatas-/);
+  assert.match(worker, /version: "d1-v6"/);
+  assert.match(worker, /build: "bruma-albuns-tags-/);
   assert.doesNotMatch(worker, /trashed\s*:\s*true|method:\s*\"PATCH\"|method:\s*\"DELETE\"[^}]*drive/i);
 });
 
@@ -181,5 +181,41 @@ test("frontend duplicates are visual with a cleanup queue", () => {
   assert.match(frontend, /nunca exclusão permanente/);
   assert.match(frontend, /Abrir no Drive/);
   assert.match(frontend, /\/api\/duplicates\/decisions/);
+  assert.doesNotMatch(frontend, /—/);
+});
+
+const albumsMigration = readFileSync(
+  new URL("../migrations/0006_albums_tags.sql", import.meta.url), "utf8");
+
+test("albums are many to many in D1, tags carry a source", () => {
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS albums/);
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS album_items/);
+  assert.match(worker, /CREATE TABLE IF NOT EXISTS asset_tags/);
+  assert.match(albumsMigration, /PRIMARY KEY \(album_id, asset_id\)/);
+  assert.doesNotMatch(albumsMigration, /asset_id TEXT NOT NULL UNIQUE/);
+  assert.match(albumsMigration, /source TEXT NOT NULL DEFAULT 'manual'/);
+  assert.doesNotMatch(albumsMigration, /DROP TABLE|DELETE FROM/i);
+  for (const route of ["/api/albums", "/api/tags", "/api/tags/remove", "/api/tags/import"]) {
+    assert.ok(worker.includes('"' + route + '"'), "Missing route: " + route);
+  }
+  assert.ok(worker.includes("albums\\/([^/]+)\\/items"));
+  assert.match(worker, /addTags\(req, env, user, "imported"\)/);
+  assert.match(worker, /version: "d1-v6"/);
+});
+
+test("frontend albums, tags, smart albums and honest auto tags", () => {
+  assert.match(frontend, /Álbuns e tags/);
+  assert.match(frontend, /Criar álbum/);
+  assert.match(frontend, /Adicionar ao álbum/);
+  assert.match(frontend, /Aplicar tag/);
+  assert.match(frontend, /Álbuns inteligentes/);
+  assert.match(frontend, /Um arquivo pode estar em vários álbuns/);
+  assert.match(frontend, /ainda não olha o conteúdo da foto/);
+  assert.match(frontend, /tags automáticas vêm do caminho/);
+  assert.match(frontend, /f-album/);
+  assert.match(frontend, /f-tag/);
+  assert.match(frontend, /tag-suggestions/);
+  assert.match(frontend, /\/api\/albums/);
+  assert.match(frontend, /\/api\/tags/);
   assert.doesNotMatch(frontend, /—/);
 });

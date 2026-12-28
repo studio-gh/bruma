@@ -7,7 +7,11 @@ Os arquivos nunca mudam de lugar. O Drive é somente leitura nesta versão:
 mandar pra lixeira continua na versão do Muse. Os grupos são virtuais,
 guardados no D1: pilha de versões da mesma obra, sem tocar no Drive.
 Links de aprovação abrem sem login pra pessoa aprovar, rejeitar e
-comentar os itens compartilhados. Duplicatas são decididas vendo:
+comentar os itens compartilhados. Álbuns virtuais são muitos para
+muitos, um arquivo pode estar em vários, e tags manuais convivem com
+tags automáticas derivadas de caminho, coleção, ano e tipo, marcadas
+como automáticas. O Bruma ainda não reconhece conteúdo visual: a
+estrutura aceita importar tags de uma classificação visual depois. Duplicatas são decididas vendo:
 escolhe a cópia que fica, as outras entram numa fila de limpeza
 exportável, aprovada com o Jake e executada na lixeira do Drive com
 conferência visual em lote. O site nunca apaga do Drive.
@@ -57,6 +61,15 @@ conferência visual em lote. O site nunca apaga do Drive.
   itens daquele link, sem caminho do Drive. Quem tem o link vê as
   miniaturas daqueles itens. Link revogado ou expirado responde erro
   claro. Aprovar, rejeitar e comentar por item, com nome opcional.
+- `GET /api/albums`, `POST /api/albums` (`{name, description, asset_ids}`),
+  `PUT /api/albums/:id` (nome, descrição, capa), `DELETE /api/albums/:id`
+  (exclui só o álbum), `POST /api/albums/:id/items`,
+  `DELETE /api/albums/:id/items/:assetId`. Um arquivo pode estar em
+  vários álbuns.
+- `GET /api/tags` (resumo com contagem e atribuições),
+  `POST /api/tags` (`{asset_ids, tags}`, manual),
+  `POST /api/tags/remove`, `POST /api/tags/import` (mesmo corpo, grava
+  `source: imported`, pronto pra classificação visual futura).
 - `GET /api/duplicates/decisions`, `PUT /api/duplicates/decisions/:md5`
   (`{keep_asset_id, status}` decided ou skipped), `DELETE` desfaz.
   Decisão por grupo de md5 idêntico, validada contra o workspace.
@@ -125,3 +138,7 @@ A migração `migrations/0005_duplicate_decisions.sql` cria
 requisição. Se a cota diária de escrita do D1 gratuito estiver estourada,
 a criação adia sozinha e as decisões ficam no navegador até sincronizar.
 Health responde `version: "d1-v5"`.
+
+A migração `migrations/0006_albums_tags.sql` cria `albums`,
+`album_items` e `asset_tags`, idempotente e aplicada pelo Worker na
+primeira requisição. Health responde `version: "d1-v6"`.

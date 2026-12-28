@@ -150,6 +150,27 @@
   .share-row{border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:10px; background:rgba(255,255,255,.65); min-width:0;}
   .feedback-list{font-size:13px; color:var(--ink-soft); margin-top:10px;}
   .feedback-list div{padding:6px 0; border-bottom:1px solid var(--line); word-break:break-word;}
+  .tabs button{min-height:44px;}
+  .tag-row{display:flex; gap:5px; flex-wrap:wrap; align-items:center; margin-top:8px; min-width:0;}
+  .tag-chip{display:inline-flex; align-items:center; gap:2px; min-height:32px; padding:4px 6px 4px 10px; font-size:11px; font-weight:700;
+    background:#EAF3FA; color:var(--blue-deep); border:1px solid var(--line);}
+  .tag-chip.auto{background:rgba(255,255,255,.6); color:var(--ink-soft); border-style:dashed; padding-right:10px;}
+  .tag-chip .tag-x{background:none; border:none; color:inherit; min-width:28px; min-height:28px; padding:0; font-size:14px; line-height:1;}
+  .tag-input{flex:1 1 90px; min-width:0; min-height:40px; padding:7px 9px; font-size:12px;}
+  .album-chip{display:inline-block; font-size:11px; font-weight:700; color:var(--ink-soft); margin-top:6px;}
+  .album-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr)); gap:14px;}
+  .album-card{background:var(--glass); border:1px solid rgba(255,255,255,.85); border-radius:16px; overflow:hidden; min-width:0;}
+  .album-card .thumb{aspect-ratio:4/3;}
+  .album-card-body{padding:12px;}
+  .album-card-body h3{font-family:'Fraunces',serif; font-size:18px; overflow-wrap:anywhere;}
+  .smart-row{display:flex; gap:8px; flex-wrap:wrap; margin:8px 0 14px;}
+  .smart-row button{min-height:44px;}
+  .organize-box{border:1px solid var(--line); border-radius:14px; padding:12px; margin:12px 0; background:rgba(255,255,255,.6); min-width:0;}
+  .organize-box h3{margin-bottom:8px;}
+  .check-row{display:flex; align-items:center; gap:8px; min-height:44px; font-size:14px; overflow-wrap:anywhere;}
+  .check-row input{width:20px; height:20px; flex:0 0 auto;}
+  .selection-bar .organize-row{display:flex; gap:8px; flex-wrap:wrap; align-items:center; width:100%; min-width:0;}
+  .selection-bar .organize-row input,.selection-bar .organize-row select{flex:1 1 160px; min-height:44px;}
 </style>
 </head>
 <body>
@@ -194,19 +215,20 @@
       </div>
       <div class="tabs" role="tablist">
         <button data-tab="galeria" class="active" type="button">Galeria</button>
+        <button data-tab="albuns" type="button">Álbuns e tags</button>
         <button data-tab="triagem" type="button">Triagem rápida</button>
         <button data-tab="duplicatas" type="button">Duplicatas</button>
         <button data-tab="saude" type="button">Saúde do Drive</button>
         <button data-tab="links" type="button">Links</button>
         <button data-tab="sync" type="button">Sincronização</button>
       </div>
-      <p class="note" style="margin:0;">Nesta versão o Drive é somente leitura. Os grupos são virtuais, guardados no Bruma: selecione imagens e agrupe como versões da mesma obra, sem mover nada no Drive. Mandar pra lixeira continua na versão do Muse por enquanto.</p>
+      <p class="note" style="margin:0;">Nesta versão o Drive é somente leitura. Grupos, álbuns e tags são virtuais, guardados no Bruma: agrupe versões da mesma obra, monte álbuns e marque tags sem mover nada no Drive. Um arquivo pode estar em vários álbuns. Mandar pra lixeira continua na versão do Muse por enquanto.</p>
     </div>
 
     <section id="tab-galeria">
       <div class="card">
         <div class="toolbar">
-          <input id="f-search" type="search" placeholder="Buscar por nome ou caminho">
+          <input id="f-search" type="search" placeholder="Buscar nome, caminho, tag ou álbum. Ex: palco, print, bastidor">
           <select id="f-type" aria-label="Tipo de arquivo" title="Um arquivo pode aparecer em mais de um grupo: ai e eps contam em Vetor e em Illustrator.">
             <option value="images" selected>Imagens</option>
             <option value="all">Todos os arquivos</option>
@@ -250,6 +272,8 @@
             <option value="ungrouped">Sem grupo</option>
             <option value="expand">Mostrar itens do grupo</option>
           </select>
+          <select id="f-album" aria-label="Álbum"><option value="">Todos os álbuns</option></select>
+          <select id="f-tag" aria-label="Tag"><option value="">Todas as tags</option></select>
           <select id="f-sort">
             <option value="recent" selected>Ordenar: mais recentes</option>
             <option value="name">Ordenar: nome</option>
@@ -275,7 +299,19 @@
           </select>
           <button type="button" id="share-selection">Gerar link de aprovação</button>
           <button type="button" id="selection-clear" class="ghost">Limpar seleção</button>
+          <div class="organize-row">
+            <input id="new-album-name" type="text" placeholder="Novo álbum com a seleção" maxlength="160">
+            <button type="button" id="album-create-selection">Criar álbum</button>
+            <select id="selection-album" aria-label="Álbum existente"><option value="">Escolher álbum</option></select>
+            <button type="button" id="album-add-selection" class="ghost">Adicionar ao álbum</button>
+          </div>
+          <div class="organize-row">
+            <input id="selection-tag" type="text" placeholder="Tag pra seleção. Ex: palco" maxlength="60" list="tag-suggestions">
+            <button type="button" id="tag-add-selection">Aplicar tag</button>
+            <button type="button" id="tag-remove-selection" class="ghost">Tirar tag</button>
+          </div>
         </div>
+        <datalist id="tag-suggestions"></datalist>
         <div id="gallery-empty" class="hidden">
           <h3 id="gallery-empty-title">Nada por aqui ainda</h3>
           <p id="gallery-empty-text">Seu catálogo está vazio ou o filtro não encontrou nada. Se é a primeira vez, sincronize a pasta <b>01_Studio GH</b> na aba Sincronização.</p>
@@ -286,6 +322,10 @@
           <button id="more-btn" class="ghost hidden" type="button">Carregar mais</button>
         </div>
       </div>
+    </section>
+
+    <section id="tab-albuns" class="hidden">
+      <div class="card" id="albums-card"></div>
     </section>
 
     <section id="tab-triagem" class="hidden">
@@ -384,6 +424,12 @@ let compareAssetId = null;
 let dupDecisions = new Map(); // md5 -> {keep_asset_id, status}
 let dupVisible = 30;
 let dupFilters = { q: "", area: "all", type: "all", sort: "reclaim", state: "pending" };
+let albums = [];            // albuns virtuais vindos de /api/albums
+let albumByAsset = new Map(); // asset_id -> [album]
+let tagsByAsset = new Map();  // asset_id -> [{tag, tag_key, source}]
+let tagSummary = [];          // [{tag, tag_key, count, source}]
+let openAlbumId = null;
+let autoTagCache = new Map();
 
 function handleOAuthError() {
   const params = new URLSearchParams(location.search);
@@ -531,6 +577,7 @@ function buildTypeFilter() {
 function decisionOf(a) { return decisions.get(a.id) || { rating: 0, favorite: false, status: "none" }; }
 
 async function loadCatalog() {
+  autoTagCache = new Map();
   assets = [];
   decisions = new Map();
   const page = 5000;
@@ -550,9 +597,11 @@ async function loadCatalog() {
     if (!decisions.has(assetId) && assets.some((a) => String(a.id) === assetId)) decisions.set(assetId, d);
   }
   await loadGroups();
+  await loadAlbumsTags();
   await loadDupDecisions();
   buildCollectionFilter();
   buildTypeFilter();
+  buildAlbumTagFilters();
   renderAll();
   if (assets.length > 0) clearBanner();
   if (assets.length === 0) {
@@ -587,6 +636,97 @@ async function loadDupDecisions() {
 function backupDupDecisions() {
   localStorage.setItem("bruma_dup_decisions_backup", JSON.stringify(Object.fromEntries(dupDecisions)));
 }
+const tagKeyOf = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .toLowerCase().replace(/\s+/g, " ").trim();
+async function loadAlbumsTags() {
+  albums = []; tagsByAsset = new Map(); tagSummary = [];
+  try {
+    const data = await api("/api/albums");
+    albums = data.albums || [];
+  } catch (err) { banner("Não consegui carregar seus álbuns (" + err.message + "). A galeria segue sem eles.", "error"); }
+  try {
+    const data = await api("/api/tags");
+    tagSummary = data.tags || [];
+    for (const r of data.assignments || []) {
+      const key = String(r.asset_id);
+      if (!tagsByAsset.has(key)) tagsByAsset.set(key, []);
+      tagsByAsset.get(key).push({ tag: r.tag, tag_key: r.tag_key, source: r.source || "manual" });
+    }
+  } catch (err) { banner("Não consegui carregar suas tags (" + err.message + ").", "error"); }
+  albumByAsset = new Map();
+  for (const al of albums) for (const item of al.items || []) {
+    const key = String(item.asset_id);
+    if (!albumByAsset.has(key)) albumByAsset.set(key, []);
+    albumByAsset.get(key).push(al);
+  }
+}
+function albumAssets(al) {
+  return (al.items || []).map((item) => assets.find((a) => String(a.id) === String(item.asset_id))).filter(Boolean);
+}
+function albumCover(al) {
+  const items = albumAssets(al);
+  return items.find((a) => String(a.id) === String(al.cover_asset_id)) || items[0] || null;
+}
+function manualTagsOf(a) { return tagsByAsset.get(String(a.id)) || []; }
+function autoTagsOf(a) {
+  const cached = autoTagCache.get(String(a.id));
+  if (cached) return cached;
+  // Tags automaticas so de metadados: colecao, subpastas, ano e tipo.
+  // Nenhum reconhecimento visual de conteudo acontece aqui.
+  const parts = assetPath(a).split("/").filter(Boolean);
+  const out = [];
+  const push = (v) => {
+    const tag = String(v || "").replace(/^\d+[_-]/, "").replace(/[_-]+/g, " ").trim();
+    if (tag && tag.length > 1 && !out.some((t) => tagKeyOf(t) === tagKeyOf(tag))) out.push(tag);
+  };
+  if (parts.length >= 3) push(parts[2]);
+  for (const seg of parts.slice(3, -1).slice(0, 3)) push(seg);
+  const year = String(a.modified_at || a.created_at || "").slice(0, 4);
+  if (/^(19|20)\d\d$/.test(year)) push(year);
+  const typeLabels = { images: "imagem", vector: "vetor", photoshop: "photoshop", illustrator: "illustrator",
+    figma: "figma", pdf: "pdf", video: "vídeo", code: "código", fonts: "fonte", archives: "compactado" };
+  for (const [type, label] of Object.entries(typeLabels)) if (assetInType(a, type)) { push(label); break; }
+  const result = out.slice(0, 6).map((tag) => ({ tag, tag_key: tagKeyOf(tag), source: "auto" }));
+  autoTagCache.set(String(a.id), result);
+  return result;
+}
+function allTagsOf(a) {
+  const manual = manualTagsOf(a);
+  const keys = new Set(manual.map((t) => t.tag_key));
+  return [...manual, ...autoTagsOf(a).filter((t) => !keys.has(t.tag_key))];
+}
+function buildAlbumTagFilters() {
+  const albumSel = $("f-album"), tagSel = $("f-tag");
+  const curAlbum = albumSel.value, curTag = tagSel.value;
+  albumSel.innerHTML = '<option value="">Todos os álbuns</option>' + albums
+    .map((al) => `<option value="${esc(al.id)}">${esc(al.name)} (${(al.items || []).length})</option>`).join("");
+  albumSel.value = albums.some((al) => String(al.id) === curAlbum) ? curAlbum : "";
+  const autoCounts = new Map();
+  for (const a of assets) for (const t of autoTagsOf(a)) {
+    const cur = autoCounts.get(t.tag_key) || { tag: t.tag, count: 0 };
+    cur.count++; autoCounts.set(t.tag_key, cur);
+  }
+  const manualKeys = new Set(tagSummary.map((t) => t.tag_key));
+  const autoTop = [...autoCounts.entries()].filter(([k]) => !manualKeys.has(k))
+    .sort((x, y) => y[1].count - x[1].count).slice(0, 40);
+  tagSel.innerHTML = '<option value="">Todas as tags</option>' +
+    (tagSummary.length ? '<optgroup label="Suas tags">' + tagSummary
+      .map((t) => `<option value="${esc(t.tag_key)}">${esc(t.tag)} (${t.count})</option>`).join("") + "</optgroup>" : "") +
+    (autoTop.length ? '<optgroup label="Automáticas, de caminho e tipo">' + autoTop
+      .map(([k, v]) => `<option value="${esc(k)}">${esc(v.tag)} (${v.count})</option>`).join("") + "</optgroup>" : "");
+  tagSel.value = [...tagSel.options].some((o) => o.value === curTag) ? curTag : "";
+  $("tag-suggestions").innerHTML = tagSummary.map((t) => `<option value="${esc(t.tag)}">`).join("");
+  const selAlbum = $("selection-album");
+  const curSel = selAlbum.value;
+  selAlbum.innerHTML = '<option value="">Escolher álbum</option>' + albums
+    .map((al) => `<option value="${esc(al.id)}">${esc(al.name)} (${(al.items || []).length})</option>`).join("");
+  selAlbum.value = albums.some((al) => String(al.id) === curSel) ? curSel : "";
+}
+async function refreshAlbumsTags(rerender = true) {
+  await loadAlbumsTags();
+  buildAlbumTagFilters();
+  if (rerender) { renderGallery(); if (!$("tab-albuns").classList.contains("hidden")) renderAlbums(); }
+}
 function groupAssets(g) {
   return (g.items || []).map((item) => assets.find((a) => String(a.id) === String(item.asset_id))).filter(Boolean);
 }
@@ -616,6 +756,8 @@ function applyFilters() {
   const area = $("f-area").value;
   const col = $("f-collection").value;
   const st = $("f-status").value;
+  const albumFilter = $("f-album").value;
+  const tagFilter = $("f-tag").value;
   const minRating = Number($("f-rating").value);
   const sort = $("f-sort").value;
   let list = assets.filter((a) => {
@@ -624,7 +766,15 @@ function applyFilters() {
     if (area === "live" && !LIVE_AREAS.includes(assetArea(a))) return false;
     if (area !== "live" && area !== "all" && assetArea(a) !== area) return false;
     if (col && assetCollection(a) !== col) return false;
-    if (q && !(assetPath(a).toLowerCase().includes(q))) return false;
+    if (albumFilter && !(albumByAsset.get(String(a.id)) || []).some((al) => String(al.id) === albumFilter)) return false;
+    if (tagFilter && !allTagsOf(a).some((t) => t.tag_key === tagFilter)) return false;
+    if (q) {
+      const qKey = tagKeyOf(q);
+      const inPath = assetPath(a).toLowerCase().includes(q);
+      const inTag = allTagsOf(a).some((t) => t.tag_key.includes(qKey));
+      const inAlbum = (albumByAsset.get(String(a.id)) || []).some((al) => tagKeyOf(al.name).includes(qKey));
+      if (!inPath && !inTag && !inAlbum) return false;
+    }
     if (st === "approved" && d.status !== "approved") return false;
     if (st === "rejected" && d.status !== "rejected") return false;
     if (st === "undecided" && d.status !== "none") return false;
@@ -660,7 +810,13 @@ function starsHtml(a) {
   }
   return h + "</div>";
 }
-function cardHtml(a) {
+function tagChipsHtml(a, limit) {
+  const manual = manualTagsOf(a);
+  const shown = limit ? manual.slice(0, limit) : manual;
+  return shown.map((t) => `<span class="tag-chip">${esc(t.tag)}<button type="button" class="tag-x" data-act="tag-remove" data-tag="${esc(t.tag)}" aria-label="Tirar a tag ${esc(t.tag)}">×</button></span>`).join("")
+    + (limit && manual.length > limit ? `<span class="tag-chip auto">+${manual.length - limit}</span>` : "");
+}
+function cardHtml(a, opts = {}) {
   const d = decisionOf(a);
   const badge = d.status === "approved" ? '<span class="badge approved">Aprovada</span>'
     : d.status === "rejected" ? '<span class="badge rejected">Rejeitada</span>' : "";
@@ -678,6 +834,12 @@ function cardHtml(a) {
         <button type="button" data-act="ok" class="${d.status === "approved" ? "on-ok" : ""}">Aprovar</button>
         <button type="button" data-act="bad" class="${d.status === "rejected" ? "on-bad" : ""}">Rejeitar</button>
       </div>
+      ${(albumByAsset.get(String(a.id)) || []).length ? `<span class="album-chip">Em ${(albumByAsset.get(String(a.id)) || []).map((al) => esc(al.name)).join(", ")}</span>` : ""}
+      <div class="tag-row">${tagChipsHtml(a, 3)}<input class="tag-input" data-tag-input type="text" maxlength="60" placeholder="+ tag" list="tag-suggestions" aria-label="Adicionar tag e apertar Enter"></div>
+      ${opts.albumId ? `<div class="actions" style="margin-top:8px;">
+        <button type="button" data-act="album-cover">Usar como capa</button>
+        <button type="button" data-act="album-remove-item">Tirar do álbum</button>
+      </div>` : ""}
     </div>
   </article>`;
 }
@@ -729,7 +891,7 @@ function renderGallery() {
   $("counters").innerHTML =
     `<span><b>${filtered.length}</b> visíveis</span><span><b>${assets.length}</b> no catálogo</span>` +
     `<span><b>${decided}</b> decididas</span><span><b>${favs}</b> favoritas</span><span><b>${rated}</b> com estrelas</span>` +
-    `<span><b>${groups.length}</b> grupos</span>`;
+    `<span><b>${groups.length}</b> grupos</span><span><b>${albums.length}</b> álbuns</span><span><b>${tagSummary.length}</b> tags suas</span>`;
   $("gallery-empty").classList.toggle("hidden", filtered.length > 0);
   if (filtered.length === 0) {
     $("gallery-empty-title").textContent = assets.length === 0 ? "Nada por aqui ainda" : "Nenhum arquivo neste filtro";
@@ -747,7 +909,7 @@ $("f-collection").addEventListener("change", () => {
   if ($("f-collection").value) $("f-area").value = "all";
 });
 $("more-btn").addEventListener("click", () => { visibleCount += 120; renderGallery(); });
-for (const id of ["f-search", "f-type", "f-area", "f-collection", "f-status", "f-rating", "f-sort", "f-dedupe", "f-groups"]) {
+for (const id of ["f-search", "f-type", "f-area", "f-collection", "f-status", "f-rating", "f-sort", "f-dedupe", "f-groups", "f-album", "f-tag"]) {
   $(id).addEventListener("input", () => { visibleCount = 120; renderGallery(); });
 }
 
@@ -770,7 +932,7 @@ async function saveDecision(a, patch) {
   }
 }
 
-$("grid").addEventListener("click", async (ev) => {
+async function handleCardClick(ev) {
   const btn = ev.target.closest("[data-act]");
   const card = ev.target.closest(".asset");
   if (!btn || !card) return;
@@ -785,9 +947,34 @@ $("grid").addEventListener("click", async (ev) => {
   }
   if (act === "select") {
     const key = String(a.id);
-    if (groupByAsset.has(key)) { banner("Este item já está num grupo. Abra o grupo pra mexer nele.", ""); return; }
     selected.has(key) ? selected.delete(key) : selected.add(key);
     renderGallery();
+    if (!$("tab-albuns").classList.contains("hidden")) renderAlbums();
+    return;
+  }
+  if (act === "tag-remove") {
+    try {
+      await api("/api/tags/remove", { method: "POST", body: JSON.stringify({ asset_ids: [String(a.id)], tags: [btn.dataset.tag] }) });
+      await refreshAlbumsTags(false); renderGallery();
+      if (!$("tab-albuns").classList.contains("hidden")) renderAlbums();
+      if (modalAsset && String(modalAsset.id) === String(a.id)) openModal(a);
+    } catch (err) { banner("Não consegui tirar a tag: " + err.message, "error"); }
+    return;
+  }
+  if (act === "album-remove-item" && openAlbumId) {
+    try {
+      await api("/api/albums/" + encodeURIComponent(openAlbumId) + "/items/" + encodeURIComponent(a.id), { method: "DELETE" });
+      banner("Item tirado do álbum. O arquivo segue intacto no Drive.", "ok");
+      await refreshAlbumsTags(false); renderGallery(); renderAlbums();
+    } catch (err) { banner("Não consegui tirar do álbum: " + err.message, "error"); }
+    return;
+  }
+  if (act === "album-cover" && openAlbumId) {
+    try {
+      await api("/api/albums/" + encodeURIComponent(openAlbumId), { method: "PUT", body: JSON.stringify({ cover_asset_id: String(a.id) }) });
+      banner("Capa do álbum atualizada.", "ok");
+      await refreshAlbumsTags(false); renderAlbums();
+    } catch (err) { banner("Não consegui trocar a capa: " + err.message, "error"); }
     return;
   }
   if (act === "open") return openModal(a);
@@ -796,11 +983,32 @@ $("grid").addEventListener("click", async (ev) => {
   if (act === "ok") await saveDecision(a, { status: d.status === "approved" ? "none" : "approved" });
   if (act === "bad") await saveDecision(a, { status: d.status === "rejected" ? "none" : "rejected" });
   renderGallery();
+  if (!$("tab-albuns").classList.contains("hidden")) renderAlbums();
+}
+$("grid").addEventListener("click", handleCardClick);
+document.addEventListener("keydown", async (ev) => {
+  const input = ev.target.closest ? ev.target.closest("[data-tag-input]") : null;
+  if (!input || ev.key !== "Enter") return;
+  ev.preventDefault();
+  const card = input.closest(".asset");
+  const tag = input.value.trim();
+  if (!card || !tag) return;
+  input.disabled = true;
+  try {
+    await api("/api/tags", { method: "POST", body: JSON.stringify({ asset_ids: [card.dataset.id], tags: [tag] }) });
+    await refreshAlbumsTags(false); renderGallery();
+    if (!$("tab-albuns").classList.contains("hidden")) renderAlbums();
+    banner("Tag aplicada: " + tag + ".", "ok");
+  } catch (err) { banner("Não consegui aplicar a tag: " + err.message, "error"); input.disabled = false; }
 });
 
 $("selection-clear").addEventListener("click", () => { selected.clear(); renderGallery(); });
 $("group-create").addEventListener("click", async () => {
   if (selected.size < 2) return;
+  if ([...selected].some((id) => groupByAsset.has(id))) {
+    banner("Um item selecionado já está num grupo de versões. Tire ele da seleção pra agrupar, ou use álbum e tag, que aceitam qualquer item.", "");
+    return;
+  }
   const btn = $("group-create");
   btn.disabled = true; btn.textContent = "Agrupando...";
   try {
@@ -975,6 +1183,7 @@ function openModal(a) {
             <button class="ghost small" type="button" id="modal-next">Próxima →</button>
             <a href="${esc(driveLink)}" target="_blank" rel="noopener"><button type="button" class="small">Abrir no Drive</button></a>
           </div>
+          ${modalOrganizeHtml(a)}
           <p class="note">Teclas: setas navegam, 1 a 5 dão estrelas, F favorita, A aprova, R rejeita.</p>
         </div>
         ${g ? groupPanelHtml(g, a) : ""}
@@ -998,6 +1207,7 @@ function openModal(a) {
     openModal(modalAsset); renderGallery();
   });
   wireGroupPanel(g);
+  wireModalOrganize(a);
 }
 function closeModal() { $("modal-root").innerHTML = ""; modalAsset = null; compareAssetId = null; }
 function stepModal(dir) {
@@ -1007,6 +1217,10 @@ function stepModal(dir) {
 }
 document.addEventListener("keydown", async (e) => {
   if (!modalAsset) return;
+  if (e.target.closest && e.target.closest("input, textarea, select")) {
+    if (e.key === "Escape") closeModal();
+    return;
+  }
   if (e.key === "Escape") closeModal();
   else if (e.key === "ArrowLeft") stepModal(-1);
   else if (e.key === "ArrowRight") stepModal(1);
@@ -1040,6 +1254,46 @@ function showCreatedLink(box, data) {
     catch (err) { input.select(); document.execCommand("copy"); banner("Link selecionado, copie com Ctrl+C.", "ok"); }
   };
 }
+$("album-create-selection").addEventListener("click", async () => {
+  const name = $("new-album-name").value.trim();
+  if (!selected.size) return;
+  if (!name) { banner("Dê um nome pro álbum novo.", ""); $("new-album-name").focus(); return; }
+  try {
+    const data = await api("/api/albums", { method: "POST", body: JSON.stringify({ name, asset_ids: [...selected] }) });
+    $("new-album-name").value = "";
+    selected.clear();
+    await refreshAlbumsTags(false); renderGallery();
+    openAlbumId = data.album.id;
+    switchTab("albuns");
+    banner("Álbum criado com " + data.album.item_count + " itens. Nada mudou no Drive.", "ok");
+  } catch (err) { banner("Não consegui criar o álbum: " + err.message, "error"); }
+});
+$("album-add-selection").addEventListener("click", async () => {
+  const albumId = $("selection-album").value;
+  if (!selected.size) return;
+  if (!albumId) { banner("Escolha um álbum existente, ou crie um novo com a seleção.", ""); return; }
+  try {
+    const data = await api("/api/albums/" + encodeURIComponent(albumId) + "/items",
+      { method: "POST", body: JSON.stringify({ asset_ids: [...selected] }) });
+    selected.clear();
+    await refreshAlbumsTags(false); renderGallery();
+    banner("Seleção adicionada ao álbum " + data.album.name + ", agora com " + data.album.item_count + " itens.", "ok");
+  } catch (err) { banner("Não consegui adicionar ao álbum: " + err.message, "error"); }
+});
+async function selectionTag(remove) {
+  const tag = $("selection-tag").value.trim();
+  if (!selected.size) return;
+  if (!tag) { banner("Escreva a tag primeiro. Ex: palco, print, bastidor.", ""); $("selection-tag").focus(); return; }
+  try {
+    await api(remove ? "/api/tags/remove" : "/api/tags",
+      { method: "POST", body: JSON.stringify({ asset_ids: [...selected], tags: [tag] }) });
+    await refreshAlbumsTags(false); renderGallery();
+    banner((remove ? "Tag tirada de " : "Tag aplicada em ") + selected.size + " itens: " + tag + ".", "ok");
+  } catch (err) { banner("Não consegui mexer na tag: " + err.message, "error"); }
+}
+$("tag-add-selection").addEventListener("click", () => selectionTag(false));
+$("tag-remove-selection").addEventListener("click", () => selectionTag(true));
+
 $("share-selection").addEventListener("click", async () => {
   if (!selected.size) return;
   const days = Number($("share-expiry").value);
@@ -1212,12 +1466,211 @@ function renderPublic() {
   });
 }
 
+/* ---------- albuns e tags ---------- */
+function smartAlbums() {
+  const byCollection = new Map(), byYear = new Map(), byType = new Map();
+  for (const a of assets) {
+    if (!isImageAsset(a)) continue;
+    const col = assetCollection(a);
+    byCollection.set(col, (byCollection.get(col) || 0) + 1);
+    const year = String(a.modified_at || "").slice(0, 4);
+    if (/^(19|20)\d\d$/.test(year)) byYear.set(year, (byYear.get(year) || 0) + 1);
+  }
+  for (const [type, label] of [["images", "Imagens"], ["vector", "Vetor"], ["photoshop", "Photoshop"],
+      ["illustrator", "Illustrator"], ["pdf", "PDF"], ["video", "Vídeo"]]) {
+    const n = assets.filter((a) => assetInType(a, type)).length;
+    if (n) byType.set(type, { label, n });
+  }
+  return { byCollection, byYear, byType };
+}
+function openSmart(kind, value) {
+  $("f-album").value = ""; $("f-tag").value = ""; $("f-search").value = "";
+  if (kind === "collection") { $("f-collection").value = value; $("f-area").value = "all"; $("f-type").value = "images"; }
+  if (kind === "year") {
+    $("f-collection").value = ""; $("f-area").value = "all"; $("f-type").value = "images";
+    if (![...$("f-tag").options].some((o) => o.value === value)) {
+      const opt = document.createElement("option"); opt.value = value; opt.textContent = value;
+      $("f-tag").appendChild(opt);
+    }
+    $("f-tag").value = value;
+  }
+  if (kind === "type") { $("f-collection").value = ""; $("f-area").value = "live"; $("f-type").value = value; }
+  visibleCount = 120;
+  switchTab("galeria");
+  renderGallery();
+}
+function renderAlbums() {
+  const card = $("albums-card");
+  const open = albums.find((al) => String(al.id) === String(openAlbumId)) || null;
+  if (open) {
+    const items = albumAssets(open);
+    card.innerHTML = `
+      <div class="row" style="justify-content:space-between;">
+        <h2 style="margin:0;">${esc(open.name)}</h2>
+        <button type="button" class="ghost small" id="album-back">Voltar pros álbuns</button>
+      </div>
+      <p>${items.length} itens, grade achatada sem entrar em subpasta. Tirar do álbum não apaga nem move o arquivo.</p>
+      ${open.description ? `<p class="note">${esc(open.description)}</p>` : ""}
+      <div class="row">
+        <input id="album-rename" type="text" maxlength="160" value="${esc(open.name)}" aria-label="Nome do álbum" style="flex:1 1 220px; min-height:44px;">
+        <button type="button" id="album-rename-save">Renomear</button>
+        <button type="button" class="ghost" id="album-delete">Excluir álbum</button>
+      </div>
+      <p class="note" style="margin-top:10px;">Pra adicionar itens, selecione na galeria com o botão + e use Adicionar ao álbum. Um arquivo pode estar em vários álbuns ao mesmo tempo.</p>
+      <div class="grid" id="album-grid" style="margin-top:14px;">${items.map((a) => cardHtml(a, { albumId: open.id })).join("") || '<p class="note">Álbum vazio por enquanto.</p>'}</div>`;
+    $("album-back").onclick = () => { openAlbumId = null; renderAlbums(); };
+    $("album-rename-save").onclick = async () => {
+      const name = $("album-rename").value.trim();
+      if (!name) { banner("O álbum precisa de um nome.", ""); return; }
+      try {
+        await api("/api/albums/" + encodeURIComponent(open.id), { method: "PUT", body: JSON.stringify({ name }) });
+        await refreshAlbumsTags(false); renderGallery(); renderAlbums();
+        banner("Álbum renomeado.", "ok");
+      } catch (err) { banner("Não consegui renomear: " + err.message, "error"); }
+    };
+    $("album-delete").onclick = async () => {
+      if (!confirm("Excluir o álbum " + open.name + "? Nenhum arquivo é apagado ou movido, só o álbum some do Bruma.")) return;
+      try {
+        await api("/api/albums/" + encodeURIComponent(open.id), { method: "DELETE" });
+        openAlbumId = null;
+        await refreshAlbumsTags(false); renderGallery(); renderAlbums();
+        banner("Álbum excluído. Arquivos intactos.", "ok");
+      } catch (err) { banner("Não consegui excluir o álbum: " + err.message, "error"); }
+    };
+    $("album-grid").addEventListener("click", handleCardClick);
+    return;
+  }
+  const smart = smartAlbums();
+  const topCollections = [...smart.byCollection.entries()].sort((x, y) => y[1] - x[1]).slice(0, 12);
+  const years = [...smart.byYear.entries()].sort((x, y) => y[0].localeCompare(x[0])).slice(0, 12);
+  card.innerHTML = `
+    <h2>Álbuns e tags</h2>
+    <p>Organize sem mover arquivo nenhum: um arquivo pode estar em vários álbuns e ter várias tags. Busque na galeria por nome, caminho, tag ou álbum, tipo palco, print, bastidor.</p>
+    <p class="note">Limite honesto: o Bruma ainda não olha o conteúdo da foto. As tags automáticas vêm do caminho, da coleção, do ano e do tipo, marcadas como automáticas e separadas das suas. A estrutura já aceita importar tags de uma classificação visual depois, sem retrabalho.</p>
+    <div class="organize-box">
+      <h3>Criar álbum</h3>
+      <div class="row">
+        <input id="album-new-name" type="text" maxlength="160" placeholder="Nome do álbum. Ex: Palco 2024" style="flex:1 1 220px; min-height:44px;">
+        <button type="button" id="album-new-create">Criar álbum vazio</button>
+      </div>
+      <p class="note" style="margin-top:8px;">Ou selecione itens na galeria e crie o álbum já com eles, na barra de seleção.</p>
+    </div>
+    <h3>Seus álbuns (${albums.length})</h3>
+    ${albums.length ? `<div class="album-grid">${albums.map((al) => {
+      const cover = albumCover(al);
+      return `<article class="album-card">
+        <div class="thumb" data-open-album="${esc(al.id)}"><span class="fallback">${esc(al.name)}</span>
+          ${cover ? `<img loading="lazy" alt="" src="${esc(thumbUrl(cover))}" onerror="this.remove()">` : ""}</div>
+        <div class="album-card-body">
+          <h3>${esc(al.name)}</h3>
+          <p class="note">${(al.items || []).length} itens</p>
+          <button type="button" data-open-album="${esc(al.id)}">Abrir álbum</button>
+        </div>
+      </article>`;
+    }).join("")}</div>` : '<p class="note">Nenhum álbum ainda. Crie o primeiro acima ou a partir de uma seleção na galeria.</p>'}
+    <h3 style="margin-top:20px;">Suas tags (${tagSummary.length})</h3>
+    ${tagSummary.length ? `<div class="smart-row">${tagSummary.map((t) =>
+      `<button type="button" class="ghost" data-tag-filter="${esc(t.tag_key)}">${esc(t.tag)} (${t.count})</button>`).join("")}</div>`
+      : '<p class="note">Nenhuma tag sua ainda. Aplique no card, no item aberto ou numa seleção.</p>'}
+    <h3 style="margin-top:20px;">Álbuns inteligentes</h3>
+    <p class="note">Atalhos vivos por coleção, ano e tipo. Eles só filtram a galeria, não criam pasta nem movem arquivo.</p>
+    <div class="smart-row">${topCollections.map(([name, n]) =>
+      `<button type="button" class="ghost" data-smart-collection="${esc(name)}">${esc(name)} (${n})</button>`).join("")}</div>
+    <div class="smart-row">${years.map(([year, n]) =>
+      `<button type="button" class="ghost" data-smart-year="${esc(year)}">${esc(year)} (${n})</button>`).join("")}</div>
+    <div class="smart-row">${[...smart.byType.entries()].map(([type, v]) =>
+      `<button type="button" class="ghost" data-smart-type="${esc(type)}">${esc(v.label)} (${v.n})</button>`).join("")}</div>`;
+  $("album-new-create").onclick = async () => {
+    const name = $("album-new-name").value.trim();
+    if (!name) { banner("Dê um nome pro álbum.", ""); $("album-new-name").focus(); return; }
+    try {
+      const data = await api("/api/albums", { method: "POST", body: JSON.stringify({ name }) });
+      await refreshAlbumsTags(false); renderGallery();
+      openAlbumId = data.album.id;
+      renderAlbums();
+      banner("Álbum criado. Adicione itens pela seleção na galeria.", "ok");
+    } catch (err) { banner("Não consegui criar o álbum: " + err.message, "error"); }
+  };
+  card.querySelectorAll("[data-open-album]").forEach((el) => el.onclick = () => { openAlbumId = el.dataset.openAlbum; renderAlbums(); });
+  card.querySelectorAll("[data-tag-filter]").forEach((el) => el.onclick = () => {
+    $("f-album").value = ""; $("f-tag").value = el.dataset.tagFilter;
+    $("f-area").value = "all"; $("f-collection").value = "";
+    visibleCount = 120; switchTab("galeria"); renderGallery();
+  });
+  card.querySelectorAll("[data-smart-collection]").forEach((el) => el.onclick = () => openSmart("collection", el.dataset.smartCollection));
+  card.querySelectorAll("[data-smart-year]").forEach((el) => el.onclick = () => openSmart("year", el.dataset.smartYear));
+  card.querySelectorAll("[data-smart-type]").forEach((el) => el.onclick = () => openSmart("type", el.dataset.smartType));
+}
+function modalOrganizeHtml(a) {
+  const mine = new Set((albumByAsset.get(String(a.id)) || []).map((al) => String(al.id)));
+  const auto = autoTagsOf(a).filter((t) => !manualTagsOf(a).some((m) => m.tag_key === t.tag_key));
+  return `<div class="organize-box">
+    <h3>Tags</h3>
+    <div class="tag-row">${tagChipsHtml(a) || '<span class="note">Nenhuma tag sua ainda.</span>'}</div>
+    <div class="row" style="margin-top:8px;">
+      <input id="modal-tag-input" type="text" maxlength="60" placeholder="Nova tag. Ex: bastidor" list="tag-suggestions" style="flex:1 1 200px; min-height:44px;">
+      <button type="button" id="modal-tag-add">Adicionar tag</button>
+    </div>
+    ${auto.length ? `<p class="note" style="margin-top:10px;">Automáticas, do caminho e do tipo:</p>
+      <div class="tag-row">${auto.map((t) => `<span class="tag-chip auto">${esc(t.tag)}</span>`).join("")}</div>` : ""}
+    <h3 style="margin-top:16px;">Álbuns</h3>
+    ${albums.length ? albums.map((al) => `<label class="check-row">
+      <input type="checkbox" data-modal-album="${esc(al.id)}" ${mine.has(String(al.id)) ? "checked" : ""}>
+      <span>${esc(al.name)} <span class="note">(${(al.items || []).length} itens)</span></span></label>`).join("")
+      : '<p class="note">Nenhum álbum ainda.</p>'}
+    <div class="row" style="margin-top:8px;">
+      <input id="modal-album-name" type="text" maxlength="160" placeholder="Novo álbum com este item" style="flex:1 1 200px; min-height:44px;">
+      <button type="button" id="modal-album-create">Criar e adicionar</button>
+    </div>
+  </div>`;
+}
+function wireModalOrganize(a) {
+  const addTag = async () => {
+    const tag = $("modal-tag-input").value.trim();
+    if (!tag) return;
+    try {
+      await api("/api/tags", { method: "POST", body: JSON.stringify({ asset_ids: [String(a.id)], tags: [tag] }) });
+      await refreshAlbumsTags(false); renderGallery(); openModal(a);
+    } catch (err) { banner("Não consegui adicionar a tag: " + err.message, "error"); }
+  };
+  $("modal-tag-add").onclick = addTag;
+  $("modal-tag-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } });
+  document.querySelectorAll("[data-modal-album]").forEach((box) => box.onchange = async () => {
+    try {
+      if (box.checked) {
+        await api("/api/albums/" + encodeURIComponent(box.dataset.modalAlbum) + "/items",
+          { method: "POST", body: JSON.stringify({ asset_ids: [String(a.id)] }) });
+      } else {
+        await api("/api/albums/" + encodeURIComponent(box.dataset.modalAlbum) + "/items/" + encodeURIComponent(a.id),
+          { method: "DELETE" });
+      }
+      await refreshAlbumsTags(false); renderGallery(); openModal(a);
+    } catch (err) { banner("Não consegui mexer no álbum: " + err.message, "error"); openModal(a); }
+  });
+  $("modal-album-create").onclick = async () => {
+    const name = $("modal-album-name").value.trim();
+    if (!name) { banner("Dê um nome pro álbum.", ""); return; }
+    try {
+      await api("/api/albums", { method: "POST", body: JSON.stringify({ name, asset_ids: [String(a.id)] }) });
+      await refreshAlbumsTags(false); renderGallery(); openModal(a);
+      banner("Álbum criado com este item.", "ok");
+    } catch (err) { banner("Não consegui criar o álbum: " + err.message, "error"); }
+  };
+  document.querySelectorAll(".modal [data-act='tag-remove']").forEach((b) => b.onclick = async () => {
+    try {
+      await api("/api/tags/remove", { method: "POST", body: JSON.stringify({ asset_ids: [String(a.id)], tags: [b.dataset.tag] }) });
+      await refreshAlbumsTags(false); renderGallery(); openModal(a);
+    } catch (err) { banner("Não consegui tirar a tag: " + err.message, "error"); }
+  });
+}
+
 /* ---------- abas ---------- */
 function switchTab(name) {
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  for (const t of ["galeria", "triagem", "duplicatas", "saude", "links", "sync"]) {
+  for (const t of ["galeria", "albuns", "triagem", "duplicatas", "saude", "links", "sync"]) {
     $("tab-" + t).classList.toggle("hidden", t !== name);
   }
+  if (name === "albuns") renderAlbums();
   if (name === "triagem") renderTriage();
   if (name === "duplicatas") renderDuplicates();
   if (name === "saude") renderHealth();

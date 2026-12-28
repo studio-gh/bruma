@@ -100,6 +100,23 @@ function ensureSchema(env) {
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT NOT NULL DEFAULT (datetime('now')),
           UNIQUE (workspace_id, md5_checksum))`,
+      albums: `CREATE TABLE IF NOT EXISTS albums (
+          id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+          cover_asset_id TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+      album_items: `CREATE TABLE IF NOT EXISTS album_items (
+          album_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+          position INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (album_id, asset_id))`,
+      asset_tags: `CREATE TABLE IF NOT EXISTS asset_tags (
+          workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+          tag TEXT NOT NULL, tag_key TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'manual',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (workspace_id, asset_id, tag_key))`,
       share_feedback: `CREATE TABLE IF NOT EXISTS share_feedback (
           id TEXT PRIMARY KEY, share_id TEXT NOT NULL, asset_id TEXT NOT NULL,
           reviewer_id TEXT NOT NULL, reviewer_name TEXT NOT NULL DEFAULT '',
@@ -124,7 +141,12 @@ function ensureSchema(env) {
         "CREATE INDEX IF NOT EXISTS idx_shares_workspace ON shares (workspace_id, created_at)",
         "CREATE INDEX IF NOT EXISTS idx_share_items_share ON share_items (share_id, position)",
         "CREATE INDEX IF NOT EXISTS idx_share_feedback_share ON share_feedback (share_id, asset_id)",
-        "CREATE INDEX IF NOT EXISTS idx_duplicate_decisions_workspace ON duplicate_decisions (workspace_id, status)"
+        "CREATE INDEX IF NOT EXISTS idx_duplicate_decisions_workspace ON duplicate_decisions (workspace_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_albums_workspace ON albums (workspace_id, updated_at)",
+        "CREATE INDEX IF NOT EXISTS idx_album_items_album ON album_items (album_id, position)",
+        "CREATE INDEX IF NOT EXISTS idx_album_items_asset ON album_items (asset_id)",
+        "CREATE INDEX IF NOT EXISTS idx_asset_tags_workspace ON asset_tags (workspace_id, tag_key)",
+        "CREATE INDEX IF NOT EXISTS idx_asset_tags_asset ON asset_tags (asset_id)"
       ]) {
         try { await env.DB.prepare(sql).run(); }
         catch (error) { console.error("Bruma index create deferred:", error); }
@@ -862,6 +884,187 @@ async function deleteDuplicateDecision(env, user, md5) {
 }
 
 
+/* ---------- albuns virtuais e tags (muitos para muitos, so no D1) ---------- */
+async function albumRow(env, workspaceId, albumId) {
+  const a = await env.DB.prepare(
+    "SELECT id, name, description, cover_asset_id, created_at, updated_at FROM albums WHERE id = ? AND workspace_id = ?"
+  ).bind(albumId, workspaceId).first();
+  if (!a) throw new HttpError(404, "Album not found");
+  return a;
+}
+async function albumPayload(env, album) {
+  const rows = await env.DB.prepare(
+    "SELECT asset_id, position FROM album_items WHERE album_id = ? ORDER BY position ASC, created_at ASC"
+  ).bind(album.id).all();
+  const items = (rows.results || []).map(r => ({ asset_id: r.asset_id, position: r.position }));
+  return { ...album, items, item_count: items.length };
+}
+async function listAlbums(env, user) {
+  const w = await workspaceFor(env, user.user_id);
+  let rows;
+  try {
+    rows = await env.DB.prepare(
+      "SELECT id, name, description, cover_asset_id, created_at, updated_at FROM albums WHERE workspace_id = ? ORDER BY updated_at DESC"
+    ).bind(w.id).all();
+  } catch (error) {
+    console.error("Bruma albums deferred:", error);
+    return json({ albums: [], deferred: true });
+  }
+  const albums = [];
+  for (const a of rows.results || []) albums.push(await albumPayload(env, a));
+  return json({ albums });
+}
+async function createAlbum(req, env, user) {
+  const body = await req.json().catch(() => ({}));
+  const name = cleanText(body.name, 160);
+  if (!name) throw new HttpError(400, "Album name is required");
+  const w = await workspaceFor(env, user.user_id);
+  const ids = Array.isArray(body.asset_ids) && body.asset_ids.length
+    ? await validateAssetIds(env, w.id, body.asset_ids, { min: 1, max: 500 }) : [];
+  const id = token(16);
+  await env.DB.prepare(
+    "INSERT INTO albums (id, workspace_id, user_id, name, description, cover_asset_id) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(id, w.id, user.user_id, name, cleanText(body.description, 2000), ids[0] || null).run();
+  const statements = ids.map((assetId, i) => env.DB.prepare(
+    "INSERT OR IGNORE INTO album_items (album_id, asset_id, position) VALUES (?, ?, ?)"
+  ).bind(id, assetId, i));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  return json({ success: true, album: await albumPayload(env, await albumRow(env, w.id, id)) }, 201);
+}
+async function updateAlbum(req, env, user, albumId) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const album = await albumRow(env, w.id, albumId);
+  const name = body.name === undefined ? album.name : cleanText(body.name, 160);
+  if (!name) throw new HttpError(400, "Album name is required");
+  const description = body.description === undefined ? album.description : cleanText(body.description, 2000);
+  let cover = album.cover_asset_id;
+  if (body.cover_asset_id !== undefined) {
+    if (body.cover_asset_id === null) cover = null;
+    else {
+      const item = await env.DB.prepare(
+        "SELECT asset_id FROM album_items WHERE album_id = ? AND asset_id = ?"
+      ).bind(albumId, String(body.cover_asset_id)).first();
+      if (!item) throw new HttpError(400, "Cover must be an item of this album");
+      cover = item.asset_id;
+    }
+  }
+  await env.DB.prepare(
+    "UPDATE albums SET name = ?, description = ?, cover_asset_id = ?, updated_at = datetime('now') WHERE id = ? AND workspace_id = ?"
+  ).bind(name, description, cover, albumId, w.id).run();
+  return json({ success: true, album: await albumPayload(env, await albumRow(env, w.id, albumId)) });
+}
+async function deleteAlbum(env, user, albumId) {
+  const w = await workspaceFor(env, user.user_id);
+  await albumRow(env, w.id, albumId);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM album_items WHERE album_id = ?").bind(albumId),
+    env.DB.prepare("DELETE FROM albums WHERE id = ? AND workspace_id = ?").bind(albumId, w.id)
+  ]);
+  return json({ success: true });
+}
+async function addAlbumItems(req, env, user, albumId) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const album = await albumRow(env, w.id, albumId);
+  const ids = await validateAssetIds(env, w.id, body.asset_ids, { min: 1, max: 500 });
+  const current = await env.DB.prepare(
+    "SELECT COALESCE(MAX(position), -1) AS max_pos FROM album_items WHERE album_id = ?"
+  ).bind(albumId).first();
+  let pos = Number(current?.max_pos ?? -1) + 1;
+  const statements = ids.map(assetId => env.DB.prepare(
+    "INSERT OR IGNORE INTO album_items (album_id, asset_id, position) VALUES (?, ?, ?)"
+  ).bind(albumId, assetId, pos++));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  const cover = album.cover_asset_id || ids[0];
+  await env.DB.prepare(
+    "UPDATE albums SET cover_asset_id = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(cover, albumId).run();
+  return json({ success: true, album: await albumPayload(env, await albumRow(env, w.id, albumId)) });
+}
+async function removeAlbumItem(env, user, albumId, assetId) {
+  const w = await workspaceFor(env, user.user_id);
+  const album = await albumRow(env, w.id, albumId);
+  const result = await env.DB.prepare(
+    "DELETE FROM album_items WHERE album_id = ? AND asset_id = ?"
+  ).bind(albumId, assetId).run();
+  if (!result.meta?.changes) throw new HttpError(404, "Item not found in this album");
+  let cover = album.cover_asset_id;
+  if (cover === assetId) {
+    const next = await env.DB.prepare(
+      "SELECT asset_id FROM album_items WHERE album_id = ? ORDER BY position ASC LIMIT 1"
+    ).bind(albumId).first();
+    cover = next?.asset_id || null;
+  }
+  await env.DB.prepare(
+    "UPDATE albums SET cover_asset_id = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(cover, albumId).run();
+  return json({ success: true, album: await albumPayload(env, await albumRow(env, w.id, albumId)) });
+}
+const tagKeyOf = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .toLowerCase().replace(/\s+/g, " ").trim();
+function cleanTags(raw) {
+  if (!Array.isArray(raw)) throw new HttpError(400, "tags must be an array");
+  const seen = new Map();
+  for (const value of raw) {
+    const tag = cleanText(value, 60).replace(/\s+/g, " ");
+    const key = tagKeyOf(tag);
+    if (tag && key && !seen.has(key)) seen.set(key, tag);
+  }
+  const tags = [...seen.entries()].map(([key, tag]) => ({ tag, key }));
+  if (!tags.length || tags.length > 20) throw new HttpError(400, "tags must contain 1 to 20 valid tags");
+  return tags;
+}
+async function listTags(env, user) {
+  const w = await workspaceFor(env, user.user_id);
+  let rows;
+  try {
+    rows = await env.DB.prepare(
+      "SELECT asset_id, tag, tag_key, source FROM asset_tags WHERE workspace_id = ? ORDER BY tag_key ASC"
+    ).bind(w.id).all();
+  } catch (error) {
+    console.error("Bruma tags deferred:", error);
+    return json({ tags: [], assignments: [], deferred: true });
+  }
+  const assignments = rows.results || [];
+  const counts = new Map();
+  for (const r of assignments) {
+    const cur = counts.get(r.tag_key) || { tag: r.tag, tag_key: r.tag_key, count: 0, source: r.source };
+    cur.count++;
+    counts.set(r.tag_key, cur);
+  }
+  return json({ tags: [...counts.values()].sort((a, b) => b.count - a.count), assignments });
+}
+async function addTags(req, env, user, source) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const tags = cleanTags(body.tags);
+  const ids = await validateAssetIds(env, w.id, body.asset_ids, { min: 1, max: 500 });
+  if (ids.length * tags.length > 5000) throw new HttpError(400, "Too many tag assignments in one call");
+  const statements = [];
+  for (const assetId of ids) for (const { tag, key } of tags) {
+    statements.push(env.DB.prepare(
+      "INSERT OR IGNORE INTO asset_tags (workspace_id, user_id, asset_id, tag, tag_key, source) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(w.id, user.user_id, assetId, tag, key, source));
+  }
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  return json({ success: true, asset_ids: ids, tags: tags.map(t => t.tag), source });
+}
+async function removeTags(req, env, user) {
+  const body = await req.json().catch(() => ({}));
+  const w = await workspaceFor(env, user.user_id);
+  const tags = cleanTags(body.tags);
+  const ids = await validateAssetIds(env, w.id, body.asset_ids, { min: 1, max: 500 });
+  const statements = [];
+  for (const assetId of ids) for (const { key } of tags) {
+    statements.push(env.DB.prepare(
+      "DELETE FROM asset_tags WHERE workspace_id = ? AND asset_id = ? AND tag_key = ?"
+    ).bind(w.id, assetId, key));
+  }
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  return json({ success: true, asset_ids: ids, tags: tags.map(t => t.tag) });
+}
+
 async function route(req, env) {
   const u = new URL(req.url);
   if (req.method === "OPTIONS") {
@@ -873,7 +1076,7 @@ async function route(req, env) {
     try {
       const result = await env.DB.prepare("SELECT 1 AS ok").first();
       if (result?.ok !== 1) throw new Error("D1 health query returned an unexpected result");
-      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v5", build: "bruma-duplicatas-20261221" });
+      return json({ app: "Bruma API", status: "online", database: "connected", version: "d1-v6", build: "bruma-albuns-tags-20261227" });
     } catch (error) {
       console.error("Bruma D1 health check failed:", error);
       return json({ app: "Bruma API", status: "degraded", database: "unavailable" }, 503);
@@ -921,6 +1124,19 @@ async function route(req, env) {
   const group = u.pathname.match(/^\/api\/groups\/([^/]+)$/);
   if (group && req.method === "PUT") return updateGroup(req, env, user, decodeURIComponent(group[1]));
   if (group && req.method === "DELETE") return deleteGroup(env, user, decodeURIComponent(group[1]));
+  if (u.pathname === "/api/albums" && req.method === "GET") return listAlbums(env, user);
+  if (u.pathname === "/api/albums" && req.method === "POST") return createAlbum(req, env, user);
+  const albumItems = u.pathname.match(/^\/api\/albums\/([^/]+)\/items$/);
+  if (albumItems && req.method === "POST") return addAlbumItems(req, env, user, decodeURIComponent(albumItems[1]));
+  const albumItem = u.pathname.match(/^\/api\/albums\/([^/]+)\/items\/([^/]+)$/);
+  if (albumItem && req.method === "DELETE") return removeAlbumItem(env, user, decodeURIComponent(albumItem[1]), decodeURIComponent(albumItem[2]));
+  const album = u.pathname.match(/^\/api\/albums\/([^/]+)$/);
+  if (album && req.method === "PUT") return updateAlbum(req, env, user, decodeURIComponent(album[1]));
+  if (album && req.method === "DELETE") return deleteAlbum(env, user, decodeURIComponent(album[1]));
+  if (u.pathname === "/api/tags" && req.method === "GET") return listTags(env, user);
+  if (u.pathname === "/api/tags" && req.method === "POST") return addTags(req, env, user, "manual");
+  if (u.pathname === "/api/tags/remove" && req.method === "POST") return removeTags(req, env, user);
+  if (u.pathname === "/api/tags/import" && req.method === "POST") return addTags(req, env, user, "imported");
   if (u.pathname === "/api/duplicates/decisions" && req.method === "GET") return listDuplicateDecisions(env, user);
   const dupDecision = u.pathname.match(/^\/api\/duplicates\/decisions\/([^/]+)$/);
   if (dupDecision && req.method === "PUT") return putDuplicateDecision(req, env, user, decodeURIComponent(dupDecision[1]));
